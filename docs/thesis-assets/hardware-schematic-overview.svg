@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540">
+  <rect width="100%" height="100%" fill="#0b1120"/>
+  <text x="28" y="34" fill="#38bdf8" font-size="20" font-weight="bold" font-family="Microsoft YaHei,sans-serif">基于 ESP32 的多端协同智能穿戴系统硬件拓扑与安全供电原理图 (v2.0 路线 1)</text>
+  <text x="28" y="56" fill="#94a3b8" font-size="12" font-family="Microsoft YaHei,sans-serif">包含两块定制大孔转接底板 (Board 1 C3手环底板 + Board 2 桌面基站底板) 及成品主表 T-Watch V3 硬件连接明细</text>
+
+  <!-- Node 1: C3 手环底板 -->
+  <rect x="28" y="80" width="290" height="420" rx="14" fill="#111c33" stroke="#10b981" stroke-width="2"/>
+  <text x="46" y="108" fill="#6ee7b7" font-size="15" font-weight="bold" font-family="Microsoft YaHei,sans-serif">端 1：ESP32-C3 无线手环 (Board 1)</text>
+  <rect x="46" y="124" width="254" height="72" rx="8" fill="#1e293b" stroke="#f59e0b"/>
+  <text x="58" y="148" fill="#fcd34d" font-size="12" font-weight="bold" font-family="sans-serif">TP4056 充放电保护 → 开关 → C3 5V</text>
+  <text x="58" y="166" fill="#cbd5e1" font-size="11" font-family="sans-serif">3.7V锂电 ──▶ B+/B- ──▶ OUT+ ─[SW]─▶ 5V</text>
+  <text x="58" y="184" fill="#fca5a5" font-size="11" font-family="sans-serif">安全红线：绝不直连 3V3 / 刷固件先关开关</text>
+
+  <rect x="46" y="210" width="254" height="62" rx="8" fill="#1e293b" stroke="#38bdf8"/>
+  <text x="58" y="234" fill="#7dd3fc" font-size="12" font-weight="bold" font-family="sans-serif">电量分压电路: VBAT ─ 100k ─ GPIO0 ─ 100k ─ GND</text>
+  <text x="58" y="254" fill="#cbd5e1" font-size="11" font-family="sans-serif">analogReadMilliVolts * 2 → "bat" %</text>
+
+  <rect x="46" y="286" width="254" height="196" rx="8" fill="#1e293b" stroke="#10b981"/>
+  <text x="58" y="310" fill="#6ee7b7" font-size="13" font-weight="bold" font-family="sans-serif">ESP32-C3 SuperMini (80MHz 低功耗)</text>
+  <text x="58" y="332" fill="#e2e8f0" font-size="12" font-family="sans-serif">I2C 总线: SDA = GPIO5 · SCL = GPIO6 (50kHz)</text>
+  <text x="58" y="360" fill="#cbd5e1" font-size="12" font-family="sans-serif">├─ BME280 (0x76): 温度 / 湿度 / 气压</text>
+  <text x="58" y="388" fill="#cbd5e1" font-size="12" font-family="sans-serif">├─ MAX30102 (0x57): 心率 / 血氧 (15s无佩戴降流)</text>
+  <text x="58" y="416" fill="#cbd5e1" font-size="12" font-family="sans-serif">└─ LTR390 (0x53): UV 紫外线指数</text>
+  <text x="58" y="456" fill="#38bdf8" font-size="11" font-family="sans-serif">BLE 5.0 GATT Server ("C3-Sensor") 每2秒推送JSON</text>
+
+  <!-- BLE Link -->
+  <line x1="318" y1="290" x2="365" y2="290" stroke="#38bdf8" stroke-width="3" stroke-dasharray="6,4"/>
+  <text x="322" y="278" fill="#38bdf8" font-size="11" font-weight="bold" font-family="sans-serif">BLE</text>
+
+  <!-- Node 2: T-Watch V3 主表 -->
+  <rect x="365" y="80" width="265" height="420" rx="14" fill="#111c33" stroke="#6366f1" stroke-width="2"/>
+  <text x="383" y="108" fill="#a5b4fc" font-size="15" font-weight="bold" font-family="Microsoft YaHei,sans-serif">端 2：T-Watch V3 主控手表</text>
+  <rect x="383" y="128" width="229" height="352" rx="8" fill="#1e293b" stroke="#818cf8"/>
+  <text x="395" y="154" fill="#e2e8f0" font-size="12" font-weight="bold" font-family="sans-serif">ESP32 双核 + 8MB PSRAM + 16MB Flash</text>
+  <text x="395" y="182" fill="#cbd5e1" font-size="11.5" font-family="sans-serif">• Wire1 (GPIO21/22):</text>
+  <text x="405" y="202" fill="#94a3b8" font-size="11" font-family="sans-serif">AXP202(0x35) + BMA423(±4g跌倒) + PCF8563(RTC)</text>
+  <text x="395" y="232" fill="#cbd5e1" font-size="11.5" font-family="sans-serif">• MAX98357A I2S 功放扬声器:</text>
+  <text x="405" y="252" fill="#94a3b8" font-size="11" font-family="sans-serif">BCK=GPIO26 · WS=GPIO25 · DOUT=GPIO33</text>
+  <text x="395" y="282" fill="#cbd5e1" font-size="11.5" font-family="sans-serif">• SPM1423 PDM 数字麦克风:</text>
+  <text x="405" y="302" fill="#94a3b8" font-size="11" font-family="sans-serif">CLK=GPIO0 · DATA=GPIO2 (16kHz→PSRAM)</text>
+  <text x="395" y="332" fill="#cbd5e1" font-size="11.5" font-family="sans-serif">• 顶部红外遥控 LED: GPIO13 (38kHz NEC)</text>
+  <text x="395" y="362" fill="#cbd5e1" font-size="11.5" font-family="sans-serif">• ST7789 240x240 屏 + FT6336 触控</text>
+  <text x="395" y="392" fill="#cbd5e1" font-size="11.5" font-family="sans-serif">• LittleFS 断网队列 (/offline_q.jsonl)</text>
+  <text x="395" y="422" fill="#38bdf8" font-size="11" font-family="sans-serif">• BLE双角色: 连C3手环 + 供微信小程序直连</text>
+  <text x="395" y="452" fill="#6ee7b7" font-size="11" font-family="sans-serif">• WiFi MQTT(:1883) + AI HTTP(:3000)</text>
+
+  <!-- WiFi/MQTT Link -->
+  <line x1="630" y1="290" x2="675" y2="290" stroke="#f43f5e" stroke-width="3" stroke-dasharray="6,4"/>
+  <text x="633" y="278" fill="#fda4af" font-size="11" font-weight="bold" font-family="sans-serif">MQTT</text>
+
+  <!-- Node 3: ESP32 桌面基站底板 -->
+  <rect x="675" y="80" width="257" height="420" rx="14" fill="#111c33" stroke="#f43f5e" stroke-width="2"/>
+  <text x="693" y="108" fill="#fda4af" font-size="15" font-weight="bold" font-family="Microsoft YaHei,sans-serif">端 3：桌面接警基站 (Board 2)</text>
+  <rect x="693" y="128" width="221" height="352" rx="8" fill="#1e293b" stroke="#fb7185"/>
+  <text x="705" y="154" fill="#e2e8f0" font-size="12" font-weight="bold" font-family="sans-serif">ESP32-DevKit (WiFi MQTT 客户端)</text>
+  <text x="705" y="186" fill="#cbd5e1" font-size="12" font-family="sans-serif">├─ OLED 0.96"(0x3C): SDA=21 SCL=22</text>
+  <text x="705" y="218" fill="#fda4af" font-size="12" font-family="sans-serif">├─ 红色告警灯: GPIO25 ─ 330Ω ─ LED</text>
+  <text x="705" y="250" fill="#6ee7b7" font-size="12" font-family="sans-serif">├─ 绿色守望灯: GPIO26 ─ 330Ω ─ LED</text>
+  <text x="705" y="282" fill="#fcd34d" font-size="12" font-family="sans-serif">├─ 有源蜂鸣器: GPIO27 / GND</text>
+  <text x="705" y="314" fill="#7dd3fc" font-size="12" font-family="sans-serif">└─ 实体接警按钮: GPIO14 ↔ GND</text>
+  <text x="705" y="362" fill="#94a3b8" font-size="11" font-family="sans-serif">短按接警：本地消音 + 发布 ack_alert=1</text>
+  <text x="705" y="384" fill="#94a3b8" font-size="11" font-family="sans-serif">→ 自研后端熄灭大屏红卡并通知手表复位</text>
+  <text x="705" y="424" fill="#94a3b8" font-size="11" font-family="sans-serif">长按 3 秒：开启 Station-Setup 热点配网</text>
+</svg>

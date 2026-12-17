@@ -1,0 +1,281 @@
+{
+  "_comment": "模块化 2.54mm 排母转接底板参数化配置。若淘宝购入传感器模块引脚顺序与默认不同，只需修改对应模块 pins 数组顺序并重新运行 python hardware-pcb/generate_pcb.py 即可一键重生成嘉立创 Gerber。",
+  "boards": [
+    {
+      "id": "c3-wristband-carrier",
+      "title": "ESP32-C3 体征手环扩展底板 v2.0",
+      "subtitle": "2.54mm 大孔排母插拔 + TP4056 锂电池安全供电 + 100k 分压采样",
+      "width_mm": 54.0,
+      "height_mm": 38.0,
+      "mount_holes": [[3.0, 3.0], [51.0, 3.0], [3.0, 35.0], [51.0, 35.0]],
+      "headers": [
+        {
+          "ref": "U1_BOT",
+          "label": "ESP32-C3 SuperMini (GPIO0..7)",
+          "x": 6.5,
+          "y": 21.5,
+          "dx": 2.54,
+          "dy": 0.0,
+          "pins": [
+            { "name": "IO0", "net": "BAT_ADC" },
+            { "name": "IO1", "net": "" },
+            { "name": "IO2", "net": "" },
+            { "name": "IO3", "net": "" },
+            { "name": "IO4", "net": "" },
+            { "name": "IO5", "net": "I2C_SDA" },
+            { "name": "IO6", "net": "I2C_SCL" },
+            { "name": "IO7", "net": "" }
+          ]
+        },
+        {
+          "ref": "U1_TOP",
+          "label": "ESP32-C3 SuperMini (电源侧)",
+          "x": 6.5,
+          "y": 6.26,
+          "dx": 2.54,
+          "dy": 0.0,
+          "pins": [
+            { "name": "5V", "net": "BUS_5V" },
+            { "name": "GND", "net": "GND" },
+            { "name": "3V3", "net": "BUS_3V3" },
+            { "name": "IO10", "net": "" },
+            { "name": "IO9", "net": "" },
+            { "name": "IO8", "net": "" },
+            { "name": "RX", "net": "" },
+            { "name": "TX", "net": "" }
+          ]
+        },
+        {
+          "ref": "J_MAX",
+          "label": "MAX30102 心率血氧 (7P)",
+          "x": 31.0,
+          "y": 6.26,
+          "dx": 2.54,
+          "dy": 0.0,
+          "pins": [
+            { "name": "VIN", "net": "BUS_3V3" },
+            { "name": "SCL", "net": "I2C_SCL" },
+            { "name": "SDA", "net": "I2C_SDA" },
+            { "name": "INT", "net": "" },
+            { "name": "IRD", "net": "" },
+            { "name": "RD", "net": "" },
+            { "name": "GND", "net": "GND" }
+          ]
+        },
+        {
+          "ref": "J_LTR",
+          "label": "LTR390 紫外线 (6P)",
+          "x": 32.27,
+          "y": 17.5,
+          "dx": 2.54,
+          "dy": 0.0,
+          "pins": [
+            { "name": "VIN", "net": "BUS_3V3" },
+            { "name": "3V3", "net": "" },
+            { "name": "GND", "net": "GND" },
+            { "name": "SCL", "net": "I2C_SCL" },
+            { "name": "SDA", "net": "I2C_SDA" },
+            { "name": "INT", "net": "" }
+          ]
+        },
+        {
+          "ref": "J_BME",
+          "label": "BME280 温湿压 (4P)",
+          "x": 34.81,
+          "y": 30.0,
+          "dx": 2.54,
+          "dy": 0.0,
+          "pins": [
+            { "name": "VCC", "net": "BUS_3V3" },
+            { "name": "GND", "net": "GND" },
+            { "name": "SCL", "net": "I2C_SCL" },
+            { "name": "SDA", "net": "I2C_SDA" }
+          ]
+        },
+        {
+          "ref": "J_PWR",
+          "label": "TP4056 OUT+ / 开关 / BAT",
+          "x": 6.5,
+          "y": 31.0,
+          "dx": 2.54,
+          "dy": 0.0,
+          "pins": [
+            { "name": "SW5V", "net": "BUS_5V" },
+            { "name": "GND", "net": "GND" },
+            { "name": "VBAT", "net": "VBAT_RAW" }
+          ]
+        },
+        {
+          "ref": "R1_DIV",
+          "label": "R1 100k (VBAT->ADC)",
+          "x": 18.5,
+          "y": 31.0,
+          "dx": 5.08,
+          "dy": 0.0,
+          "pins": [
+            { "name": "1", "net": "VBAT_RAW" },
+            { "name": "2", "net": "BAT_ADC" }
+          ]
+        },
+        {
+          "ref": "R2_DIV",
+          "label": "R2 100k (ADC->GND)",
+          "x": 26.5,
+          "y": 31.0,
+          "dx": 5.08,
+          "dy": 0.0,
+          "pins": [
+            { "name": "1", "net": "BAT_ADC" },
+            { "name": "2", "net": "GND" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "esp32-desktop-station",
+      "title": "ESP32 桌面声光监护接警基站底板 v2.0",
+      "subtitle": "2.54mm 排母插接 ESP32 + 0.96 OLED + 红绿状态灯 + 蜂鸣器 + 一键接警",
+      "width_mm": 66.0,
+      "height_mm": 48.0,
+      "mount_holes": [[3.0, 3.0], [63.0, 3.0], [3.0, 45.0], [63.0, 45.0]],
+      "headers": [
+        {
+          "ref": "U1_TOP",
+          "label": "ESP32-DevKit 30P (上排)",
+          "x": 6.5,
+          "y": 9.0,
+          "dx": 2.54,
+          "dy": 0.0,
+          "pins": [
+            { "name": "EN", "net": "" },
+            { "name": "VP", "net": "" },
+            { "name": "VN", "net": "" },
+            { "name": "34", "net": "" },
+            { "name": "35", "net": "" },
+            { "name": "32", "net": "" },
+            { "name": "33", "net": "" },
+            { "name": "25", "net": "LED_RED" },
+            { "name": "26", "net": "LED_GREEN" },
+            { "name": "27", "net": "BUZZER" },
+            { "name": "14", "net": "BTN_ACK" },
+            { "name": "12", "net": "" },
+            { "name": "GND", "net": "GND" },
+            { "name": "13", "net": "" },
+            { "name": "VIN", "net": "" }
+          ]
+        },
+        {
+          "ref": "U1_BOT",
+          "label": "ESP32-DevKit 30P (下排)",
+          "x": 6.5,
+          "y": 34.4,
+          "dx": 2.54,
+          "dy": 0.0,
+          "pins": [
+            { "name": "3V3", "net": "BUS_3V3" },
+            { "name": "GND", "net": "GND" },
+            { "name": "15", "net": "" },
+            { "name": "2", "net": "" },
+            { "name": "4", "net": "" },
+            { "name": "16", "net": "" },
+            { "name": "17", "net": "" },
+            { "name": "5", "net": "" },
+            { "name": "18", "net": "" },
+            { "name": "19", "net": "" },
+            { "name": "21", "net": "I2C_SDA" },
+            { "name": "RX0", "net": "" },
+            { "name": "TX0", "net": "" },
+            { "name": "22", "net": "I2C_SCL" },
+            { "name": "23", "net": "" }
+          ]
+        },
+        {
+          "ref": "J_OLED",
+          "label": "0.96寸 SSD1306 OLED (4P)",
+          "x": 49.0,
+          "y": 9.0,
+          "dx": 2.54,
+          "dy": 0.0,
+          "pins": [
+            { "name": "GND", "net": "GND" },
+            { "name": "VCC", "net": "BUS_3V3" },
+            { "name": "SCL", "net": "I2C_SCL" },
+            { "name": "SDA", "net": "I2C_SDA" }
+          ]
+        },
+        {
+          "ref": "D_RED",
+          "label": "红灯 LED",
+          "x": 48.0,
+          "y": 19.0,
+          "dx": 2.54,
+          "dy": 0.0,
+          "pins": [
+            { "name": "+", "net": "LED_R_AN" },
+            { "name": "-", "net": "GND" }
+          ]
+        },
+        {
+          "ref": "R_RED",
+          "label": "330R 红灯限流",
+          "x": 55.62,
+          "y": 19.0,
+          "dx": 5.08,
+          "dy": 0.0,
+          "pins": [
+            { "name": "1", "net": "LED_RED" },
+            { "name": "2", "net": "LED_R_AN" }
+          ]
+        },
+        {
+          "ref": "D_GRN",
+          "label": "绿灯 LED",
+          "x": 48.0,
+          "y": 26.5,
+          "dx": 2.54,
+          "dy": 0.0,
+          "pins": [
+            { "name": "+", "net": "LED_G_AN" },
+            { "name": "-", "net": "GND" }
+          ]
+        },
+        {
+          "ref": "R_GRN",
+          "label": "330R 绿灯限流",
+          "x": 55.62,
+          "y": 26.5,
+          "dx": 5.08,
+          "dy": 0.0,
+          "pins": [
+            { "name": "1", "net": "LED_GREEN" },
+            { "name": "2", "net": "LED_G_AN" }
+          ]
+        },
+        {
+          "ref": "BZ1",
+          "label": "有源蜂鸣器 (2P)",
+          "x": 48.0,
+          "y": 34.4,
+          "dx": 5.08,
+          "dy": 0.0,
+          "pins": [
+            { "name": "+", "net": "BUZZER" },
+            { "name": "-", "net": "GND" }
+          ]
+        },
+        {
+          "ref": "SW_ACK",
+          "label": "一键接警实体按钮",
+          "x": 48.0,
+          "y": 41.5,
+          "dx": 7.62,
+          "dy": 0.0,
+          "pins": [
+            { "name": "1", "net": "BTN_ACK" },
+            { "name": "2", "net": "GND" }
+          ]
+        }
+      ]
+    }
+  ]
+}
