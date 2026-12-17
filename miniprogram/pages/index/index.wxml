@@ -1,64 +1,102 @@
-<!-- pages/index/index.wxml - 首页（v29c 视觉升级） -->
+<!-- pages/index/index.wxml - 小程序 2.0 双模协同首页 -->
 <view class="container">
 
-  <!-- 心率/血氧异常预警条（手表端检测到超阈值 → 云平台 alarm=1 → 小程序同步弹预警） -->
-  <view wx:if="{{alarm && !loading && !noData}}" class="alarm-bar">
-    <view class="alarm-icon">⚠️</view>
-    <view class="alarm-text">
-      <view class="alarm-title">心率/血氧异常提醒</view>
-      <view class="alarm-desc">当前心率 {{summary.bpm}} 次/分 · 血氧 {{summary.spo2}}%，请及时查看</view>
+  <!-- 双模切换与四端拓扑状态条 -->
+  <view class="mode-card">
+    <view class="mode-tabs">
+      <view class="mode-tab {{connMode === 'cloud' ? 'active' : ''}}" data-mode="cloud" bindtap="onSwitchMode">☁️ WiFi 协同平台</view>
+      <view class="mode-tab {{connMode === 'ble' ? 'active' : ''}}" data-mode="ble" bindtap="onSwitchMode">📶 户外蓝牙直连</view>
+    </view>
+    <view class="topo-strip">
+      <view class="topo-pill {{topo.c3Online ? 'on' : ''}}">手环 {{c3Bat}}</view>
+      <view class="topo-pill {{topo.watchOnline || bleConnected ? 'on' : ''}}">主表 {{watchBat}}</view>
+      <view class="topo-pill {{topo.stationOnline ? 'on' : ''}}">桌面基站</view>
+      <view class="source-tag">{{dataSourceLabel}}</view>
     </view>
   </view>
 
-  <!-- 实时概览卡片 -->
+  <!-- 跌倒 SOS / 体征异常红色预警横幅（带一键闭环接警按钮） -->
+  <view wx:if="{{alarm && !loading && !noData}}" class="alarm-bar">
+    <view class="alarm-icon">{{fallAlarm ? '🆘' : '⚠️'}}</view>
+    <view class="alarm-text">
+      <view class="alarm-title">{{fallAlarm ? '紧急：佩戴者疑似跌倒 SOS' : '心率/血氧异常预警'}}</view>
+      <view class="alarm-desc">{{alarmDetail}}</view>
+    </view>
+    <button class="btn-ack" size="mini" bindtap="onAckAlert">一键接警</button>
+  </view>
+
+  <!-- 实时六维体征概览 -->
   <view class="card">
     <view class="card-head">
-      <view class="card-title">实时数据</view>
+      <view class="card-title">实时多端协同体征</view>
       <view wx:if="{{!loading && !noData}}" class="update-time">{{summary.time}}</view>
     </view>
 
-    <view wx:if="{{loading}}" class="tip">加载中...</view>
-    <view wx:elif="{{noData}}" class="tip">暂无数据。请确认云函数已部署并触发</view>
-    <view wx:else class="grid">
-      <view class="cell">
-        <view class="cell-icon ic-amber">🌡️</view>
-        <view class="cell-v">{{summary.temp}}<text class="unit">℃</text></view>
-        <view class="cell-k">温度</view>
+    <view wx:if="{{loading}}" class="tip">正在同步多端数据...</view>
+    <view wx:elif="{{noData}}" class="tip">暂无在线数据：可进“双向协同”配置局域网后端 IP 或切换蓝牙直连</view>
+    <view wx:else>
+      <view class="grid">
+        <view class="cell">
+          <view class="cell-icon ic-coral">❤️</view>
+          <view class="cell-v">{{summary.bpm}}<text class="unit">bpm</text></view>
+          <view class="cell-k">心率</view>
+        </view>
+        <view class="cell">
+          <view class="cell-icon ic-green">O₂</view>
+          <view class="cell-v">{{summary.spo2}}<text class="unit">%</text></view>
+          <view class="cell-k">血氧</view>
+        </view>
+        <view class="cell">
+          <view class="cell-icon ic-amber">🌡️</view>
+          <view class="cell-v">{{summary.temp}}<text class="unit">℃</text></view>
+          <view class="cell-k">温度</view>
+        </view>
+        <view class="cell">
+          <view class="cell-icon ic-cyan">💧</view>
+          <view class="cell-v">{{summary.hum}}<text class="unit">%</text></view>
+          <view class="cell-k">湿度</view>
+        </view>
+        <view class="cell">
+          <view class="cell-icon ic-violet">⛅</view>
+          <view class="cell-v">{{summary.press}}<text class="unit">hPa</text></view>
+          <view class="cell-k">气压</view>
+        </view>
+        <view class="cell">
+          <view class="cell-icon ic-amber">☀️</view>
+          <view class="cell-v">{{summary.uv}}</view>
+          <view class="cell-k">紫外线</view>
+        </view>
       </view>
-      <view class="cell">
-        <view class="cell-icon ic-cyan">💧</view>
-        <view class="cell-v">{{summary.hum}}<text class="unit">%</text></view>
-        <view class="cell-k">湿度</view>
-      </view>
-      <view class="cell">
-        <view class="cell-icon ic-violet">⛅</view>
-        <view class="cell-v">{{summary.press}}<text class="unit">hPa</text></view>
-        <view class="cell-k">气压</view>
-      </view>
-      <view class="cell">
-        <view class="cell-icon ic-coral">❤️</view>
-        <view class="cell-v">{{summary.bpm}}<text class="unit">次/分</text></view>
-        <view class="cell-k">心率</view>
-      </view>
-      <view class="cell">
-        <view class="cell-icon ic-green">O₂</view>
-        <view class="cell-v">{{summary.spo2}}<text class="unit">%</text></view>
-        <view class="cell-k">血氧</view>
-      </view>
-      <view class="cell">
-        <view class="cell-icon ic-amber">☀️</view>
-        <view class="cell-v">{{summary.uv}}<text class="unit"></text></view>
-        <view class="cell-k">紫外线</view>
-      </view>
+      <view class="step-banner">今日 BMA423 硬件累计：<text class="step-strong">{{stepsToday}}</text> 步</view>
     </view>
   </view>
 
+  <!-- AI 7日健康趋势评估日报卡片 -->
+  <view class="card" wx:if="{{aiReport}}">
+    <view class="card-head">
+      <view class="card-title">AI 7日健康评估日报</view>
+      <view class="ai-score-badge">{{aiReport.score}}分 · {{aiReport.levelLabel}}</view>
+    </view>
+    <view class="ai-summary">{{aiReport.summary}}</view>
+    <view wx:for="{{aiReport.suggestions}}" wx:key="*this" class="ai-tip-item">• {{item}}</view>
+    <button class="btn" style="margin-top:16rpx;" size="mini" bindtap="onRefreshAiReport">刷新 AI 评估</button>
+  </view>
+
   <!-- 功能入口 -->
+  <view class="entry" bindtap="goControl">
+    <view class="entry-icon ec-indigo">🎛️</view>
+    <view class="entry-text">
+      <view class="entry-title">双向协同控制中心</view>
+      <view class="entry-desc">改心率/血氧阈值 · 多端闹钟 · 红外遥控 · BLE校时</view>
+    </view>
+    <view class="entry-arrow">›</view>
+  </view>
+
   <view class="entry" bindtap="goHealth">
     <view class="entry-icon ec-blue">♥</view>
     <view class="entry-text">
       <view class="entry-title">健康报表</view>
-      <view class="entry-desc">温度/湿度/气压/心率/血氧/紫外线趋势</view>
+      <view class="entry-desc">24 小时心率/血氧/温湿压历史折线图</view>
     </view>
     <view class="entry-arrow">›</view>
   </view>
@@ -66,8 +104,8 @@
   <view class="entry" bindtap="goSport">
     <view class="entry-icon ec-green">🏃</view>
     <view class="entry-text">
-      <view class="entry-title">运动</view>
-      <view class="entry-desc">步数/距离/卡路里趋势</view>
+      <view class="entry-title">运动报表</view>
+      <view class="entry-desc">24 小时分时段增量 + 近 7 天步数对比</view>
     </view>
     <view class="entry-arrow">›</view>
   </view>
@@ -75,8 +113,8 @@
   <view class="entry" bindtap="goWatchface">
     <view class="entry-icon ec-purple">🖼️</view>
     <view class="entry-text">
-      <view class="entry-title">表盘设置</view>
-      <view class="entry-desc">上传图片当手表背景</view>
+      <view class="entry-title">表盘背景与防撞色预览</view>
+      <view class="entry-desc">上传 240×240 图片直接经协同后端下发手表</view>
     </view>
     <view class="entry-arrow">›</view>
   </view>

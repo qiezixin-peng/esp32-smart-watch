@@ -1,8 +1,8 @@
-// pages/sport/sport.js - 运动：今日总览 + 当天24小时步数柱状图 + 最近7天对比
-// 数据来源：sportReport 云函数（云端聚合：24h用增量，7天用每日总量）
+// pages/sport/sport.js - 运动：自研平台 /api/history + 24小时步数柱状图 + 最近7天对比
+const api = require('../../utils/api')
 
-// 每日步数目标（可改：与手表端一致 1000）
-const GOAL_STEPS = 1000
+// 每日步数目标（与手表固件及 Web 监护大屏一致 2000）
+const GOAL_STEPS = 2000
 
 Page({
   data: {
@@ -31,11 +31,31 @@ Page({
   async loadReport() {
     this.setData({ loading: true, empty: false })
     try {
-      // 先采集一次最新数据（让报表包含刚走的步数；失败不影响查看历史）
-      try { await wx.cloud.callFunction({ name: "collectSensorData" }) } catch (e) { /* ignore */ }
-      const res = await wx.cloud.callFunction({ name: "sportReport" })
-      const r = res.result || {}
-      if (!r.ok || !r.hourly) {
+      let r = null
+      try {
+        const hist = await api.fetchHistory(24, 200)
+        const daily = hist.dailySteps || []
+        const today = hist.todaySummary || { steps: 0, dist: 0, cal: 0 }
+        r = {
+          ok: true,
+          date: (daily[daily.length - 1] && daily[daily.length - 1].date) || '',
+          totalSteps: today.steps || 0,
+          dist: today.dist || 0,
+          cal: today.cal || 0,
+          hourly: hist.hourlySteps || new Array(24).fill(0),
+          daily7: daily.map((d) => d.steps || 0),
+          daily7Dates: daily.map((d) => d.label || ''),
+          recordCount: (hist.records || []).length
+        }
+      } catch (e) {
+        if (api.hasValidCloudEnv()) {
+          try { await wx.cloud.callFunction({ name: 'collectSensorData' }) } catch (_) { /* ignore */ }
+          const res = await wx.cloud.callFunction({ name: 'sportReport' })
+          r = res.result || {}
+        }
+      }
+
+      if (!r || !r.ok || !r.hourly) {
         this.setData({ loading: false, empty: true })
         return
       }
@@ -45,7 +65,7 @@ Page({
       this.setData({
         loading: false,
         empty: false,
-        dateText: r.date || "",
+        dateText: r.date || '',
         totalSteps: total,
         dist: Number(r.dist) || 0,
         cal: Number(r.cal) || 0,
@@ -55,11 +75,11 @@ Page({
         daily7: d7,
         daily7Dates: r.daily7Dates || [],
         maxDay7: Math.max(1, ...d7),
-        countText: r.recordCount ? `已采集 ${r.recordCount} 条运动数据` : ""
+        countText: r.recordCount ? `已采集 ${r.recordCount} 条运动数据` : ''
       })
       this.drawAll()
     } catch (e) {
-      console.error("读取运动数据失败", e)
+      console.error('读取运动数据失败', e)
       this.setData({ loading: false, empty: true })
     }
   },

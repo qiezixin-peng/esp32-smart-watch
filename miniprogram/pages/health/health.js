@@ -1,5 +1,6 @@
-// pages/health/health.js - 健康报表：属性历史折线图
+// pages/health/health.js - 健康报表：自研平台 /api/history 优先 + 微信云开发回退
 const { formatHM } = require('../../utils/util')
+const api = require('../../utils/api')
 
 // 可选的属性列表
 const METRICS = [
@@ -42,15 +43,18 @@ Page({
   async loadData() {
     this.setData({ loading: true, empty: false })
     try {
-      // 打开页面时先采集一次最新数据（替代后台定时轮询，省配额）
-      try { await wx.cloud.callFunction({ name: 'collectSensorData' }) } catch (e) { /* ignore */ }
-      const db = wx.cloud.database()
-      // 最近 120 条（约 2 小时，1 分钟粒度）
-      const res = await db.collection('health_records')
-        .orderBy('ts', 'desc')
-        .limit(120)
-        .get()
-      const records = (res.data || []).reverse() // 时间正序
+      let records = []
+      try {
+        const res = await api.fetchHistory(24, 120)
+        records = res.records || []
+      } catch (e) {
+        if (api.hasValidCloudEnv()) {
+          try { await wx.cloud.callFunction({ name: 'collectSensorData' }) } catch (_) { /* ignore */ }
+          const db = wx.cloud.database()
+          const cloudRes = await db.collection('health_records').orderBy('ts', 'desc').limit(120).get()
+          records = (cloudRes.data || []).reverse()
+        }
+      }
       this.setData({
         records,
         loading: false,

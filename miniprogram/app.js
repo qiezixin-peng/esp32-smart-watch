@@ -1,11 +1,9 @@
-// app.js - 小程序入口（云开发初始化）
+// app.js - 小程序入口（支持 Stage 1 自研后端直连 + 可选微信云开发回退）
 App({
   onLaunch() {
-    if (!wx.cloud) {
-      console.error('请使用 2.2.3 或以上的基础库以使用云能力')
-    } else {
+    if (wx.cloud && this.globalData.envId && !this.globalData.envId.startsWith('YOUR_')) {
       wx.cloud.init({
-        env: 'YOUR_CLOUD_ENV_ID',
+        env: this.globalData.envId,
         traceUser: true
       })
     }

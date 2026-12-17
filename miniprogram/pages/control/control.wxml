@@ -1,0 +1,88 @@
+<!-- pages/control/control.wxml -->
+<view class="container">
+  <!-- 连接与双模配置 -->
+  <view class="card">
+    <view class="card-title">1. 自研后端与蓝牙直连配置</view>
+    <view class="label-sm">协同服务器地址（手机与电脑连同一热点时填电脑局域网 IP）</view>
+    <view class="row-input">
+      <input class="input" value="{{serverUrl}}" bindinput="onServerUrlInput" placeholder="http://192.168.43.1:3000" />
+      <button class="btn-mini" bindtap="onSaveServerUrl">连接</button>
+    </view>
+    <view class="ble-bar">
+      <button class="btn {{bleConnected ? 'btn-ok' : ''}}" bindtap="onToggleBleConnect">
+        {{bleConnected ? '已直连 TWatch-V3（点击断开）' : (bleConnecting ? '搜索手表中...' : '户外蓝牙直连 TWatch-V3')}}
+      </button>
+      <button class="btn" disabled="{{!bleConnected}}" bindtap="onBleSyncTime">蓝牙一键校时</button>
+    </view>
+    <view wx:if="{{statusTip}}" class="sub-tip">{{statusTip}}</view>
+  </view>
+
+  <!-- 预警阈值滑块协同 -->
+  <view class="card">
+    <view class="card-title">2. 体征阈值与跌倒检测协同</view>
+    <view class="slider-item">
+      <view class="slider-head"><text>心率上限</text><text class="val">{{hrHigh}} bpm</text></view>
+      <slider min="90" max="200" value="{{hrHigh}}" bindchange="onHrHighChange" activeColor="#5b8cff" />
+    </view>
+    <view class="slider-item">
+      <view class="slider-head"><text>心率下限</text><text class="val">{{hrLow}} bpm</text></view>
+      <slider min="30" max="80" value="{{hrLow}}" bindchange="onHrLowChange" activeColor="#5b8cff" />
+    </view>
+    <view class="slider-item">
+      <view class="slider-head"><text>血氧预警下限</text><text class="val">{{spo2Low}} %</text></view>
+      <slider min="75" max="98" value="{{spo2Low}}" bindchange="onSpo2LowChange" activeColor="#3ddbd6" />
+    </view>
+    <view class="switch-row">
+      <text>开启 BMA423 三段式跌倒报警</text>
+      <switch checked="{{fallDetect}}" bindchange="onFallDetectChange" color="#5b8cff" />
+    </view>
+    <button class="btn-primary" style="margin-top:20rpx;" bindtap="onSaveThresholds">保存并同步阈值至手表</button>
+  </view>
+
+  <!-- 多端协同闹钟 -->
+  <view class="card">
+    <view class="card-title">3. 多端 NVS 闹钟同步</view>
+    <view wx:for="{{alarms}}" wx:key="id" class="alarm-row">
+      <view>
+        <text class="alarm-t">{{item.time}}</text>
+        <text class="alarm-l">{{item.label}}</text>
+      </view>
+      <view class="alarm-ops">
+        <switch checked="{{item.enabled}}" data-idx="{{index}}" bindchange="onToggleAlarm" color="#10b981" />
+        <button class="btn-del" size="mini" data-idx="{{index}}" bindtap="onDeleteAlarm">删</button>
+      </view>
+    </view>
+    <view class="row-input" style="margin-top:16rpx;">
+      <picker mode="time" value="{{newAlarmTime}}" bindchange="onAlarmTimeChange">
+        <view class="picker-box">{{newAlarmTime}}</view>
+      </picker>
+      <input class="input" value="{{newAlarmLabel}}" bindinput="onAlarmLabelInput" placeholder="闹钟备注" />
+      <button class="btn-mini" bindtap="onAddAlarm">添加</button>
+    </view>
+  </view>
+
+  <!-- 消息、寻表与红外家电遥控 -->
+  <view class="card">
+    <view class="card-title">4. 弹窗推送 / 寻表 / 红外遥控</view>
+    <view class="row-input">
+      <input class="input" value="{{notifyText}}" bindinput="onNotifyInput" placeholder="向手表推送弹窗提醒文字..." />
+      <button class="btn-mini" bindtap="onSendNotify">发送</button>
+    </view>
+    <view class="grid-btns">
+      <button class="btn" bindtap="onFindWatch">震动响铃找表</button>
+      <button class="btn" data-target="ac_on" bindtap="onIrTap">红外开空调</button>
+      <button class="btn" data-target="ac_off" bindtap="onIrTap">红外关空调</button>
+      <button class="btn" data-target="tv_power" bindtap="onIrTap">红外切电视</button>
+    </view>
+  </view>
+
+  <!-- AI 语音助手协同文字入口 -->
+  <view class="card">
+    <view class="card-title">5. AI 语音协同助手（端云指令联动）</view>
+    <view class="row-input">
+      <input class="input" value="{{voiceText}}" bindinput="onVoiceInput" placeholder="例：明天07:30提醒我吃药 / 打开客厅空调" />
+      <button class="btn-mini" bindtap="onAskVoice">提问</button>
+    </view>
+    <view wx:if="{{aiReply}}" class="ai-box">{{aiReply}}</view>
+  </view>
+</view>

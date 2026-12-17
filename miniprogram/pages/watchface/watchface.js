@@ -1,19 +1,22 @@
-// pages/watchface/watchface.js - 表盘设置：上传图片作为手表数字表盘背景（阶段 3）
-// 流程：选图 → 压缩为 240x240 JPEG（居中裁剪）→ 云存储上传 → 云函数 sendWallpaper
-//       把 fileID 转 HTTPS URL 下发到手表（data/wallpaper/set）→ 提示结果
+// pages/watchface/watchface.js - 表盘背景 2.0：防撞色实时预览 + 直连自研后端 Base64 MQTT 下发
 const { formatTime } = require('../../utils/util')
+const api = require('../../utils/api')
 
 Page({
   data: {
-    preview: '',     // 本地预览图（压缩后）
-    ready: false,    // 是否已选好图
-    sending: false,  // 是否正在上传/下发
-    status: '',      // 状态提示文本
-    statusType: '',  // '' | 'ok' | 'err'
-    lastAt: ''       // 上次下发时间
+    preview: '',
+    ready: false,
+    sending: false,
+    previewOverlay: true,
+    status: '',
+    statusType: '',
+    lastAt: ''
   },
 
-  // 选择图片
+  onToggleOverlay() {
+    this.setData({ previewOverlay: !this.data.previewOverlay })
+  },
+
   onChooseImage() {
     wx.chooseMedia({
       count: 1,
@@ -25,11 +28,10 @@ Page({
         this.setData({ preview: src, ready: false, status: '', statusType: '' })
         this.compress(src)
       },
-      fail: () => {} // 用户取消，不处理
+      fail: () => {}
     })
   },
 
-  // 压缩：居中裁剪为正方形并缩放到 240x240 JPEG（手表屏幕分辨率）
   compress(src) {
     wx.getImageInfo({
       src,
@@ -43,50 +45,57 @@ Page({
           wx.canvasToTempFilePath({
             canvasId: 'wallpaperCanvas',
             fileType: 'jpg',
-            quality: 0.8,
+            quality: 0.72,
             destWidth: 240,
             destHeight: 240,
             success: (r) => this.setData({ preview: r.tempFilePath, ready: true }),
-            fail: () => this.setData({ ready: true }) // 压缩失败则用原图
+            fail: () => this.setData({ ready: true })
           }, this)
         })
       },
-      fail: () => this.setData({ ready: true }) // 读图信息失败则用原图
+      fail: () => this.setData({ ready: true })
     })
   },
 
-  // 上传云存储 + 云函数下发
   async onUpload() {
     const { preview, ready, sending } = this.data
     if (!preview || !ready || sending) return
 
-    this.setData({ sending: true, status: '上传中...', statusType: '' })
+    this.setData({ sending: true, status: '正在编码并推送至手表...', statusType: '' })
     try {
-      const cloudPath = `wallpaper/${Date.now()}-${Math.floor(Math.random() * 1000)}.jpg`
-      const up = await wx.cloud.uploadFile({ cloudPath, filePath: preview })
-      this.setData({ status: '上传成功，正在下发到手表...' })
-
-      const call = await wx.cloud.callFunction({
-        name: 'sendWallpaper',
-        data: { fileID: up.fileID }
-      })
-      const r = call.result || {}
-      if (r.ok) {
-        this.setData({
-          status: '已下发到手表，请保持手表开机联网（2 小时内生效）',
-          statusType: 'ok',
-          lastAt: formatTime(Date.now())
-        })
-      } else {
-        this.setData({
-          status: '下发失败：' + (r.msg || JSON.stringify(r.resp || r)),
-          statusType: 'err'
-        })
-      }
-    } catch (e) {
-      console.error('表盘图片上传失败', e)
+      const fsMgr = wx.getFileSystemManager()
+      const b64 = fsMgr.readFileSync(preview, 'base64')
+      await api.pushWallpaperBase64(b64)
       this.setData({
-        status: '上传失败：' + (e.errMsg || e.message || e),
+        status: '壁纸已通过自研平台直达手表（约 5 秒内生效并入 3 槽队列）',
+        statusType: 'ok',
+        lastAt: formatTime(Date.now())
+      })
+    } catch (directErr) {
+      if (api.hasValidCloudEnv()) {
+        try {
+          const cloudPath = `wallpaper/${Date.now()}-${Math.floor(Math.random() * 1000)}.jpg`
+          const up = await wx.cloud.uploadFile({ cloudPath, filePath: preview })
+          const call = await wx.cloud.callFunction({ name: 'sendWallpaper', data: { fileID: up.fileID } })
+          const r = call.result || {}
+          if (r.ok) {
+            this.setData({
+              status: '已通过云函数回退链路下发到手表',
+              statusType: 'ok',
+              lastAt: formatTime(Date.now())
+            })
+            return
+          }
+        } catch (cloudErr) {
+          this.setData({
+            status: '下发失败：' + (cloudErr.errMsg || cloudErr.message || directErr.message),
+            statusType: 'err'
+          })
+          return
+        }
+      }
+      this.setData({
+        status: '下发失败：' + directErr.message,
         statusType: 'err'
       })
     } finally {

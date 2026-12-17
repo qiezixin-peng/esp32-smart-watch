@@ -3,12 +3,13 @@
     "pages/index/index",
     "pages/health/health",
     "pages/sport/sport",
+    "pages/control/control",
     "pages/watchface/watchface"
   ],
   "window": {
     "navigationBarBackgroundColor": "#ffffff",
     "navigationBarTextStyle": "black",
-    "navigationBarTitleText": "智能手表",
+    "navigationBarTitleText": "多端智能穿戴协同",
     "backgroundColor": "#ffffff",
     "backgroundTextStyle": "dark"
   },
