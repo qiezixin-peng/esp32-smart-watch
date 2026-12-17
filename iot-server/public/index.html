@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>基于 ESP32 的多端协同智能穿戴实时监护平台 v2.0</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 顶部状态与四端拓扑栏 -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-badge">ESP32 · V2.0</div>
+        <div>
+          <h1>基于 ESP32 的多端协同智能穿戴实时监护平台</h1>
+          <p class="subtitle">感知层 · 网络层 · 自研协同平台层 · 多端应用层（答辩本地离线零依赖架构）</p>
+        </div>
+      </div>
+
+      <div class="server-pill-group">
+        <span id="wsStatusPill" class="status-chip offline">WS 连接中...</span>
+        <span id="lanIpPill" class="status-chip neutral">MQTT 端口: 1883</span>
+      </div>
+    </header>
+
+    <!-- 四端在线拓扑条 -->
+    <section class="topology-bar" aria-label="四端在线拓扑">
+      <div id="nodeC3" class="topo-node">
+        <div class="topo-dot"></div>
+        <div class="topo-info">
+          <div class="topo-title">① C3 感知手环</div>
+          <div class="topo-meta">BLE 5.0 · <span id="topoC3Meta">等待连接</span></div>
+        </div>
+      </div>
+      <div class="topo-arrow">── BLE ──►</div>
+
+      <div id="nodeWatch" class="topo-node">
+        <div class="topo-dot"></div>
+        <div class="topo-info">
+          <div class="topo-title">② T-Watch V3 主表</div>
+          <div class="topo-meta">WiFi MQTT · <span id="topoWatchMeta">等待上线</span></div>
+        </div>
+      </div>
+      <div class="topo-arrow">◄── MQTT ──►</div>
+
+      <div id="nodeStation" class="topo-node">
+        <div class="topo-dot"></div>
+        <div class="topo-info">
+          <div class="topo-title">③ ESP32 桌面声光基站</div>
+          <div class="topo-meta">WiFi MQTT · <span id="topoStationMeta">等待上线</span></div>
+        </div>
+      </div>
+      <div class="topo-arrow">── WS ──►</div>
+
+      <div id="nodeWeb" class="topo-node">
+        <div class="topo-dot"></div>
+        <div class="topo-info">
+          <div class="topo-title">④ Web / 小程序应用端</div>
+          <div class="topo-meta">WebSocket · <span id="topoWebMeta">0 端在线</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 仿真演示控制条 -->
+    <section class="sim-bar" aria-label="仿真演示控制台">
+      <div class="sim-label">
+        <span class="sim-tag">硬件未接入时可直接点击体验四端闭环联动</span>
+        <span id="simStateText" class="sim-state">虚拟设备：初始化中...</span>
+      </div>
+      <div class="sim-actions">
+        <button class="btn sim-btn" data-scenario="normal">日常平稳佩戴</button>
+        <button class="btn sim-btn warn" data-scenario="hr_high">模拟心率飙升 &gt;155bpm</button>
+        <button class="btn sim-btn warn" data-scenario="spo2_low">模拟低血氧 &lt;88%</button>
+        <button class="btn sim-btn danger" data-scenario="fall_sos">模拟意外跌倒 SOS</button>
+        <button class="btn sim-btn success" data-scenario="station_ack">模拟按下桌面基站实体接警键</button>
+        <button id="btnToggleSim" class="btn outline">暂停虚拟设备</button>
+      </div>
+    </section>
+
+    <!-- 全局紧急告警横幅 -->
+    <section id="alertBanner" class="alert-banner hidden" role="alert">
+      <div class="alert-banner-left">
+        <span class="alert-pulse">SOS 紧急告警</span>
+        <div>
+          <div id="alertBannerTitle" class="alert-title">检测到穿戴端体征异常</div>
+          <div id="alertBannerDetail" class="alert-detail">--</div>
+        </div>
+      </div>
+      <button id="btnAckAlert" class="btn danger solid">立即接警并回传手表确认</button>
+    </section>
+
+    <!-- 主体两栏网格 -->
+    <main class="dashboard-grid">
+      <!-- 左侧数据可视化区 -->
+      <div class="main-col">
+        <!-- 六维体征与环境卡片 + 运动汇总 -->
+        <section class="vitals-grid">
+          <article class="metric-card accent-rose">
+            <div class="metric-head">心率 · HR</div>
+            <div class="metric-value"><span id="valBpm">--</span><small>bpm</small></div>
+            <div class="metric-foot" id="subBpm">正常参考 40~150 bpm</div>
+          </article>
+
+          <article class="metric-card accent-cyan">
+            <div class="metric-head">血氧 · SpO₂</div>
+            <div class="metric-value"><span id="valSpo2">--</span><small>%</small></div>
+            <div class="metric-foot" id="subSpo2">预警下限 ≥ 90 %</div>
+          </article>
+
+          <article class="metric-card accent-amber">
+            <div class="metric-head">环境温度</div>
+            <div class="metric-value"><span id="valTemp">--</span><small>℃</small></div>
+            <div class="metric-foot">BME280 实时采集</div>
+          </article>
+
+          <article class="metric-card accent-blue">
+            <div class="metric-head">相对湿度</div>
+            <div class="metric-value"><span id="valHum">--</span><small>%</small></div>
+            <div class="metric-foot">BME280 实时采集</div>
+          </article>
+
+          <article class="metric-card accent-indigo">
+            <div class="metric-head">大气压强</div>
+            <div class="metric-value"><span id="valPress">--</span><small>hPa</small></div>
+            <div class="metric-foot">环境气压监测</div>
+          </article>
+
+          <article class="metric-card accent-violet">
+            <div class="metric-head">紫外线指数</div>
+            <div class="metric-value"><span id="valUv">--</span><small>UV</small></div>
+            <div class="metric-foot">LTR390 户外防护</div>
+          </article>
+        </section>
+
+        <!-- 今日运动汇总条 -->
+        <section class="panel sport-summary-panel">
+          <div class="panel-header">
+            <h2>今日运动协同汇总（BMA423 硬件计步）</h2>
+            <span id="lastUpdateText" class="muted">等待数据...</span>
+          </div>
+          <div class="sport-stats-row">
+            <div class="sport-stat">
+              <span class="sport-label">累计步数</span>
+              <strong id="valSteps" class="sport-num">0</strong>
+              <span class="sport-unit">步</span>
+            </div>
+            <div class="sport-stat">
+              <span class="sport-label">估算里程</span>
+              <strong id="valDist" class="sport-num">0.0</strong>
+              <span class="sport-unit">m</span>
+            </div>
+            <div class="sport-stat">
+              <span class="sport-label">消耗热量</span>
+              <strong id="valCal" class="sport-num">0.0</strong>
+              <span class="sport-unit">kcal</span>
+            </div>
+            <div class="sport-progress-wrap">
+              <div class="sport-progress-meta">
+                <span>目标达成率（目标 2000 步）</span>
+                <span id="sportPctText">0%</span>
+              </div>
+              <div class="progress-track">
+                <div id="sportProgressBar" class="progress-fill" style="width: 0%"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 实时心率 & 血氧双曲线图 -->
+        <section class="panel chart-panel">
+          <div class="panel-header">
+            <h2>实时心率 &amp; 血氧动态趋势波形</h2>
+            <div class="chart-legend">
+              <span class="legend-item"><i class="dot rose"></i>心率 (bpm)</span>
+              <span class="legend-item"><i class="dot cyan"></i>血氧 (%)</span>
+              <span class="legend-item"><i class="dot dashed"></i>心率上限阈值</span>
+            </div>
+          </div>
+          <div class="canvas-box">
+            <canvas id="vitalsChart"></canvas>
+          </div>
+        </section>
+
+        <!-- 今日 24 小时步数柱状图 -->
+        <section class="panel chart-panel">
+          <div class="panel-header">
+            <h2>今日 24 小时分时段步数增量分布</h2>
+            <span class="muted">SQLite 自动归档聚合 · 无需手动触发</span>
+          </div>
+          <div class="canvas-box short">
+            <canvas id="stepsChart"></canvas>
+          </div>
+        </section>
+      </div>
+
+      <!-- 右侧多端双向控制中心 -->
+      <aside class="side-col">
+        <!-- 阈值远程协同 -->
+        <section class="panel">
+          <div class="panel-header">
+            <h2>1. 阈值远程协同配置</h2>
+            <span class="badge-mini">双向同步</span>
+          </div>
+          <form id="thresholdForm" class="form-grid">
+            <label>
+              <span>心率上限 (bpm)</span>
+              <input type="number" id="inputHrHigh" min="80" max="220" required />
+            </label>
+            <label>
+              <span>心率下限 (bpm)</span>
+              <input type="number" id="inputHrLow" min="30" max="90" required />
+            </label>
+            <label>
+              <span>血氧下限 (%)</span>
+              <input type="number" id="inputSpo2Low" min="70" max="99" required />
+            </label>
+            <label class="checkbox-row">
+              <input type="checkbox" id="inputFallDetect" />
+              <span>启用 BMA423 跌倒自动报警</span>
+            </label>
+            <button type="submit" class="btn primary full">保存并下发至手表</button>
+          </form>
+        </section>
+
+        <!-- 消息与远程指令下发 -->
+        <section class="panel">
+          <div class="panel-header">
+            <h2>2. 远程通知与指令下发</h2>
+            <span class="badge-mini">下行控制</span>
+          </div>
+          <form id="notifyForm" class="stack-form">
+            <div class="two-col">
+              <input type="text" id="inputNotifySrc" value="监护台" placeholder="来源" maxlength="16" />
+              <input type="text" id="inputNotifyFrom" value="值班提醒" placeholder="发件人" maxlength="20" />
+            </div>
+            <input type="text" id="inputNotifyText" placeholder="输入推送到手表屏幕的通知内容..." maxlength="50" required />
+            <button type="submit" class="btn primary full">推送弹窗通知到手表</button>
+          </form>
+          <div class="quick-cmd-row">
+            <button id="btnCmdBeep" type="button" class="btn outline">远程震动找表</button>
+            <button id="btnCmdIrAc" type="button" class="btn outline">触发手表红外开空调</button>
+          </div>
+        </section>
+
+        <!-- 多端闹钟同步 -->
+        <section class="panel">
+          <div class="panel-header">
+            <h2>3. 多端协同闹钟管理</h2>
+            <span class="badge-mini">NVS 同步</span>
+          </div>
+          <ul id="alarmList" class="alarm-list"></ul>
+          <form id="alarmAddForm" class="alarm-add-row">
+            <input type="time" id="inputAlarmTime" value="08:30" required />
+            <input type="text" id="inputAlarmLabel" placeholder="提醒事项，如：吃药/测量" maxlength="18" required />
+            <button type="submit" class="btn primary">添加</button>
+          </form>
+        </section>
+
+        <!-- 实时协同指令与告警日志 -->
+        <section class="panel log-panel">
+          <div class="panel-header">
+            <h2>4. 多端协同流水日志</h2>
+            <span class="muted">实时</span>
+          </div>
+          <ul id="eventLogList" class="log-list"></ul>
+        </section>
+      </aside>
+    </main>
+
+    <div id="toast" class="toast hidden"></div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

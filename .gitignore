@@ -17,3 +17,10 @@ miniprogram_npm/
 .DS_Store
 Thumbs.db
 *.log
+
+# V2 IoT Server & Local Runtime
+node_modules/
+iot-server/data/*.db
+iot-server/data/*.db-shm
+iot-server/data/*.db-wal
+.env
