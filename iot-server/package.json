@@ -8,7 +8,7 @@
     "start": "node src/index.js",
     "demo": "node src/index.js --with-sim",
     "sim": "node src/simulator.js",
-    "test": "node --test test/server.test.js"
+    "test": "node --test test/*.test.js"
   },
   "dependencies": {
     "aedes": "^0.51.3",

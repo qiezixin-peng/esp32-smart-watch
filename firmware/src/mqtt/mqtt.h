@@ -44,4 +44,7 @@ void publishSensorData();
 // 连接到 MQTT 服务器（非阻塞 + 超时控制）
 bool connectMQTT();
 
+// 重置 MQTT 连接与退避状态（更换网络配置后调用）
+void mqtt_resetConnection();
+
 #endif

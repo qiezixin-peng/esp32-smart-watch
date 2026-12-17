@@ -20,6 +20,8 @@
 #include "../sport/sport.h"
 #include "../notify/notify.h"
 #include "../wallpaper/wallpaper.h"
+#include "../rtc/rtc.h"
+#include "../netcfg/netcfg.h"
 #include <WiFi.h>
 
 extern int mqttLastRc;
@@ -80,6 +82,18 @@ bool handleTouch(uint16_t x, uint16_t y) {
         return true;
     }
 
+    // 设备详情页：点击底部手机热点配网按钮
+    if (currentPage == PAGE_DEVICE) {
+        if (x >= 16 && x <= 224 && y >= 194 && y <= 236) {
+            if (netcfg_isPortalActive()) netcfg_stopPortal();
+            else netcfg_startPortal();
+            buzz(30);
+            drawMainScreen();
+            return true;
+        }
+        return true;
+    }
+
     // 非主页页面：这里不处理，返回 false（由上层忽略）
     // 主页面：点击磁贴跳转
     if (currentPage != PAGE_HOME) return false;
@@ -123,40 +137,39 @@ bool handleTouch(uint16_t x, uint16_t y) {
 
 
 // ===== 通知板块页面 =====
-// 作用：绘制通知列表页
+// 作用：绘制通知列表页（独立圆角卡片，避免分割线穿字）
 void drawPageNotify() {
-    // 通知列表页：标题 + 最多 4 条通知 + 底部"共N条/清空"
-    tft.fillScreen(TFT_BLACK);   // 直接刷新时确保清屏，无残留
+    tft.fillScreen(TFT_BLACK);
+    drawStatusBar();
     char buf[40];
     // 标题
-    tft.setTextSize(2); tft.setTextColor(TFT_CYAN, TFT_BLACK);
-    tft.drawString("\u901a\u77e5", 95, 24);
+    tft.setTextSize(1); tft.setTextColor(TFT_CYAN, TFT_BLACK);
+    tft.drawString("\u901a\u77e5", (240 - tft.textWidth("\u901a\u77e5")) / 2, 22);
     int n = notifyCount();
     if (n == 0) {
-        // 没有通知：直接显示"暂无通知"占位文字
         tft.setTextColor(TFT_DARKGREY, TFT_BLACK);
-        tft.drawString("\u6682\u65e0\u901a\u77e5", 90, 110);
+        tft.drawString("\u6682\u65e0\u901a\u77e5", 82, 110);
     }
-    // 列表：一屏最多 4 条（每条 34px：来源+发件人 / 内容前 15 字）
-    // 每条通知两行：第一行"来源 发件人"，第二行内容摘要；条目间画浅色分隔线
-    int y = 52;
-    for (int i = 0; i < n && i < 4; i++) {
+    // 列表：一屏展示最近 3 条独立圆角卡片（每张卡高 44px，间距 5px，彻底告别横线穿字）
+    int y = 48;
+    const uint16_t cardBg = 0x1082;
+    for (int i = 0; i < n && i < 3; i++) {
         NotifyItem it;
         if (!notifyGet(i, &it)) break;
-        if (i > 0) tft.drawLine(10, y - 2, 230, y - 2, 0x18E3);
+        tft.fillRoundRect(8, y, 224, 44, 6, cardBg);
+        tft.drawRoundRect(8, y, 224, 44, 6, 0x2965);
         tft.setTextSize(1);
-        tft.setTextColor(TFT_CYAN, TFT_BLACK);
-        tft.drawString(it.src, 12, y);
-        int x1 = 12 + tft.textWidth(it.src) + 8;
-        tft.setTextColor(TFT_WHITE, TFT_BLACK);
-        tft.drawString(it.from, x1, y);
-        tft.setTextColor(TFT_DARKGREY, TFT_BLACK);
-        tft.drawString(it.text, 12, y + 18);
-        y += 34;
+        tft.setTextColor(TFT_CYAN, cardBg);
+        tft.drawString(it.src, 14, y + 4);
+        int x1 = 14 + tft.textWidth(it.src) + 8;
+        tft.setTextColor(TFT_WHITE, cardBg);
+        tft.drawString(it.from, x1, y + 4);
+        tft.setTextColor(0xBDF7, cardBg);
+        tft.drawString(it.text, 14, y + 23);
+        y += 49;
     }
     // 底部：共 N 条 + 清空按钮
-    // 底部信息区：左侧显示通知总数，右侧红色"清空"按钮（点击区域见 handleTouch）
-    tft.drawLine(10, 194, 230, 194, 0x18E3);
+    tft.drawLine(10, 196, 230, 196, 0x18E3);
     snprintf(buf, sizeof(buf), "\u5171 %d \u6761", n);
     tft.setTextColor(TFT_DARKGREY, TFT_BLACK);
     tft.drawString(buf, 12, 208);
@@ -563,30 +576,55 @@ void drawPageClock() {
     clock_drawPage(&tft);
 }
 
-// 作用：绘制设备信息页
+// 作用：绘制设备信息页（Stage 2：展示 PSRAM/RTC/服务地址 + 一键手机热点配网入口）
 void drawPageDevice() {
-    // 设备详情页：硬件参数 + 当前网络/传感器状态汇总
     char buf[64];
-    tft.setTextSize(2); tft.setTextColor(TFT_CYAN, TFT_BLACK);
-    tft.drawString("设备详情", 75, 25); int y = 50;
-    tft.setTextSize(1); tft.setTextColor(TFT_WHITE, TFT_BLACK);
-    tft.drawString("型号: TTGO T-Watch V3", 15, y); y += 18;
-    tft.drawString("主控: ESP32 (240MHz)", 15, y); y += 18;
-    tft.drawString("Flash: 16MB, RAM: 320KB", 15, y); y += 18;
-    tft.drawString("屏幕: 1.54\" ST7789 240x240", 15, y); y += 18;
-    tft.drawString("触摸: FT6336 电容触摸", 15, y); y += 18;
-    int bat = getBatteryPercent();
-    snprintf(buf, sizeof(buf), "电池: %d%% %s", bat, isCharging() ? "(充电中)" : "");
-    tft.setTextColor(bat < 20 ? TFT_RED : TFT_WHITE, TFT_BLACK); tft.drawString(buf, 15, y); y += 18;
+    tft.setTextSize(1); tft.setTextColor(TFT_CYAN, TFT_BLACK);
+    tft.drawString("设备详情", 84, 22);
+
+    int y = 44;
     tft.setTextColor(TFT_WHITE, TFT_BLACK);
-    tft.drawString("传感器: 温湿度/气压/心率/血氧/UV", 15, y); y += 18;
+    tft.drawString("型号: TTGO T-Watch V3", 12, y); y += 18;
+
+    if (psramFound()) {
+        snprintf(buf, sizeof(buf), "PSRAM: 8MB (可用 %uKB)", (unsigned int)(ESP.getFreePsram() / 1024));
+    } else {
+        snprintf(buf, sizeof(buf), "PSRAM: 未启用 (SRAM %uKB)", (unsigned int)(ESP.getFreeHeap() / 1024));
+    }
+    tft.drawString(buf, 12, y); y += 18;
+
+    snprintf(buf, sizeof(buf), "时钟: %s", rtc_isAvailable() ? "PCF8563 硬件RTC" : "软件计时");
+    tft.drawString(buf, 12, y); y += 18;
+
+    int bat = getBatteryPercent();
+    snprintf(buf, sizeof(buf), "电量: %d%% %s", bat, isCharging() ? "(充电中)" : "");
+    tft.setTextColor(bat < 20 ? TFT_RED : TFT_WHITE, TFT_BLACK);
+    tft.drawString(buf, 12, y); y += 18;
+
+    tft.setTextColor(TFT_WHITE, TFT_BLACK);
+    tft.drawString("感知: 温湿压/心率血氧/UV", 12, y); y += 18;
+
     tft.setTextColor(TFT_DARKGREY, TFT_BLACK);
-    snprintf(buf, sizeof(buf), "WiFi:%s BLE:%s MQTT:%s", wifiOk?"OK":"NO", bleConnected?"OK":"NO", mqttOk?"OK":"NO");
-    tft.drawString(buf, 15, y); y += 18;
-    snprintf(buf, sizeof(buf), "运行时间: %ds", seconds); tft.drawString(buf, 15, y); y += 18;
-    snprintf(buf, sizeof(buf), "数据接收: %d 条", sensorRxCount); tft.drawString(buf, 15, y);
-    tft.setTextColor(TFT_DARKGREY, TFT_BLACK); tft.drawString("按按钮返回首页", 55, 225);
-    // 提示文字：物理按键返回主页（本项目以触摸为主，此提示仅供参考）
+    snprintf(buf, sizeof(buf), "WiFi:%s  BLE:%s  MQTT:%s",
+             wifiOk ? "OK" : "NO", bleConnected ? "OK" : "NO", mqttOk ? "OK" : "NO");
+    tft.drawString(buf, 12, y); y += 18;
+
+    const WatchNetConfig& cfg = netcfg_get();
+    snprintf(buf, sizeof(buf), "服务: %.20s:%u", cfg.mqttHost, cfg.mqttPort);
+    tft.drawString(buf, 12, y); y += 18;
+
+    snprintf(buf, sizeof(buf), "运行:%ds  接收:%d条", seconds, sensorRxCount);
+    tft.drawString(buf, 12, y);
+
+    // 底部一键手机热点配网按钮（替代旧版无效的"按按钮返回首页"）
+    bool portalOn = netcfg_isPortalActive();
+    uint16_t btnBg = portalOn ? 0x5100 : 0x026B;
+    uint16_t btnBd = portalOn ? TFT_ORANGE : TFT_CYAN;
+    const char* btnTxt = portalOn ? "热点:TWatch-Setup 点此关闭" : "开启手机热点配网";
+    tft.fillRoundRect(20, 198, 200, 30, 8, btnBg);
+    tft.drawRoundRect(20, 198, 200, 30, 8, btnBd);
+    tft.setTextColor(TFT_WHITE, btnBg);
+    tft.drawString(btnTxt, 20 + (200 - tft.textWidth(btnTxt)) / 2, 204);
 }
 
 // ===== 表盘/背景图板块（v29o）=====

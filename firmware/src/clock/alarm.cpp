@@ -50,6 +50,33 @@ void alarm_save() {
     }
 }
 
+// 作用：接收云端/大屏下发的闹钟列表 [{"id":1,"time":"07:30","label":"...","enabled":true}] 并持久化
+int alarm_syncFromJson(JsonArrayConst items) {
+    memset(alarms, 0, sizeof(alarms));
+    int count = 0;
+    for (JsonVariantConst v : items) {
+        if (count >= ALARM_MAX) break;
+        const char* timeStr = v["time"] | "";
+        int hh = -1, mm = -1;
+        if (sscanf(timeStr, "%d:%d", &hh, &mm) != 2) continue;
+        if (hh < 0 || hh > 23 || mm < 0 || mm > 59) continue;
+
+        alarms[count].configured = true;
+        alarms[count].enabled = v["enabled"] | true;
+        alarms[count].hour = (uint8_t)hh;
+        alarms[count].minute = (uint8_t)mm;
+        alarms[count].once = false;
+        for (int d = 0; d < 7; d++) {
+            alarms[count].days[d] = true;
+        }
+        count++;
+    }
+    alarm_save();
+    lastCheckedMin = -1;
+    Serial.printf("[ALARM] Synced %d alarms from cloud\n", count);
+    return count;
+}
+
 // 作用：取第 index 个闹钟
 AlarmItem* alarm_get(int index) {
     if (index < 0 || index >= ALARM_MAX) return NULL;

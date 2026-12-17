@@ -53,12 +53,30 @@ void notifyAdd(const char* src, const char* from, const char* text) {
     } else if (_count > 0) {
         memmove(&_items[1], &_items[0], _count * sizeof(NotifyItem));
     }
+    // 剥离 Android 微信自带的重复发件人前缀（如 "张三: 你好" / "张三：你好"）
+    const char* cleanText = text;
+    size_t flen = strlen(from);
+    if (flen > 0 && strncmp(cleanText, from, flen) == 0) {
+        const char* rest = cleanText + flen;
+        if (*rest == ':') {
+            rest++;
+            while (*rest == ' ') rest++;
+            cleanText = rest;
+        } else if ((unsigned char)rest[0] == 0xEF &&
+                   (unsigned char)rest[1] == 0xBC &&
+                   (unsigned char)rest[2] == 0x9A) {
+            rest += 3;
+            while (*rest == ' ') rest++;
+            cleanText = rest;
+        }
+    }
+
     // 写入最新一条
     NotifyItem* it = &_items[0];
     memset(it, 0, sizeof(NotifyItem));
     strncpy(it->src, src, NOTIFY_SRC_LEN - 1);
     strncpy(it->from, from, NOTIFY_FROM_LEN - 1);
-    utf8Truncate(text, it->text, NOTIFY_TEXT_LEN, 15);   // 前 15 字
+    utf8Truncate(cleanText, it->text, NOTIFY_TEXT_LEN, 15);   // 前 15 字
     it->ts = (uint32_t)time(nullptr);
     if (_count < NOTIFY_MAX) _count++;
     if (_unread < 99) _unread++;

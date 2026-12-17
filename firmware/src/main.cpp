@@ -24,6 +24,7 @@
 #include <BLEUtils.h>
 #include <BLEScan.h>
 #include <BLEAdvertisedDevice.h>
+#include <Preferences.h>
 
 #include "fonts/font_vlw.h"
 #include "ui/ui.h"
@@ -37,6 +38,8 @@
 #include "sport/sport.h"
 #include "notify/notify.h"
 #include "wallpaper/wallpaper.h"
+#include "rtc/rtc.h"
+#include "netcfg/netcfg.h"
 
 // ===== 网络配置（需与路由器/云平台一致）=====
 // WIFI_SSID/WIFI_PASS：家里 WiFi 账号密码
@@ -100,22 +103,51 @@ int sensorRxCount = 0;
 volatile bool pendingBuzz = false;
 volatile bool healthDirty = false;
 
-// ===== 健康阈值告警（心率/血氧异常 → 本地震动+屏显 + 云平台/小程序同步预警）=====
-// healthAlarm：当前是否处于告警状态（1=异常，0=正常）；healthAlarmDirty：告警状态刚变化，需要屏显提示 + 立即上报
-#define HR_HIGH_THRESH   150     // 心率过高阈值（bpm）
-#define HR_LOW_THRESH    40      // 心率过低阈值（bpm）
-#define SPO2_LOW_THRESH  90      // 血氧过低阈值（%）
+// ===== 健康阈值告警（心率/血氧异常 → 本地震动+屏显 + 自研平台/基站/小程序同步预警）=====
+// 默认阈值（支持通过 MQTT config 指令动态修改并写入 NVS 断电保存）
+int  gHrHighThresh = 150;
+int  gHrLowThresh = 40;
+int  gSpo2LowThresh = 90;
+bool gFallDetectEnabled = true;
+
 bool healthAlarm = false;
 volatile bool healthAlarmDirty = false;
 static int  healthBadCnt = 0;     // 连续超阈值次数（防抖：连续 2 次才算告警）
 static int  healthGoodCnt = 0;    // 连续正常次数（防抖：连续 2 次才解除）
 #define HEALTH_CONFIRM_CNT 2      // 连续确认次数
 
-// 作用：根据最新心率/血氧判断是否触发健康告警（每收到一次 BLE 数据调用一次）
-// 规则：HR>150 或 HR<40 或 SpO2<90 视为异常；连续 HEALTH_CONFIRM_CNT 次异常才真正告警（防传感器瞬时抖动）
-//       连续 HEALTH_CONFIRM_CNT 次正常才解除。状态变化时置 healthAlarmDirty 供主循环屏显 + 立即上报
+static void loadHealthConfig() {
+    Preferences prefs;
+    if (prefs.begin("healthcfg", true)) {
+        gHrHighThresh = prefs.getInt("hr_high", 150);
+        gHrLowThresh = prefs.getInt("hr_low", 40);
+        gSpo2LowThresh = prefs.getInt("spo2_low", 90);
+        gFallDetectEnabled = prefs.getBool("fall_det", true);
+        prefs.end();
+    }
+    Serial.printf("[CFG] Health thresholds HR(%d~%d) SpO2(%d) Fall(%d)\n",
+                  gHrLowThresh, gHrHighThresh, gSpo2LowThresh, (int)gFallDetectEnabled);
+}
+
+void saveHealthConfig(int hrHigh, int hrLow, int spo2Low, bool fallDetect) {
+    if (hrHigh > 60 && hrHigh <= 220) gHrHighThresh = hrHigh;
+    if (hrLow >= 30 && hrLow < gHrHighThresh) gHrLowThresh = hrLow;
+    if (spo2Low >= 70 && spo2Low <= 99) gSpo2LowThresh = spo2Low;
+    gFallDetectEnabled = fallDetect;
+
+    Preferences prefs;
+    if (prefs.begin("healthcfg", false)) {
+        prefs.putInt("hr_high", gHrHighThresh);
+        prefs.putInt("hr_low", gHrLowThresh);
+        prefs.putInt("spo2_low", gSpo2LowThresh);
+        prefs.putBool("fall_det", gFallDetectEnabled);
+        prefs.end();
+    }
+}
+
+// 作用：根据最新心率/血氧与动态阈值判断是否触发健康告警
 void updateHealthAlarm() {
-    bool bad = (sensorBpm > HR_HIGH_THRESH) || (sensorBpm < HR_LOW_THRESH && sensorBpm > 0) || (sensorSpo2 < SPO2_LOW_THRESH && sensorSpo2 > 0);
+    bool bad = (sensorBpm > gHrHighThresh) || (sensorBpm < gHrLowThresh && sensorBpm > 0) || (sensorSpo2 < gSpo2LowThresh && sensorSpo2 > 0);
     if (bad) {
         healthBadCnt++; healthGoodCnt = 0;
         if (healthBadCnt >= HEALTH_CONFIRM_CNT && !healthAlarm) {
@@ -223,10 +255,14 @@ void setup() {
     pinMode(MOTOR, OUTPUT);
     delay(300);
     Serial.println("\n=== T-Watch V3 v18 (NTP) ===\n");
-    Serial.printf("[MEM] heap at setup start = %u\n", ESP.getFreeHeap());
-    // 打印启动瞬间的空闲堆内存（字节）：记录初始值，便于后期对比排查内存泄漏
+    Serial.printf("[MEM] heap at setup start = %u, PSRAM=%s free=%u\n",
+                  ESP.getFreeHeap(), psramFound() ? "OK" : "NO", (unsigned int)ESP.getFreePsram());
 
     Wire1.begin(SEN_SDA, SEN_SCL);
+    rtc_init();
+    rtc_syncToSystem();
+    loadHealthConfig();
+    netcfg_init(WIFI_SSID, WIFI_PASS, MQTT_HOST, MQTT_PORT, MQTT_CLIENT_ID, MQTT_USER, MQTT_PASS);
     // 启动外设 I2C 总线（Wire1）：电源芯片 AXP202、加速度计 BMA423 都挂在这条总线上
     // 背光 GPIO 初始化（高电平亮，不依赖 AXP 检测 / LEDC PWM）
     pinMode(TFT_BL, OUTPUT);
@@ -259,30 +295,35 @@ void setup() {
     // ---- WiFi + NTP ----
     tft.setTextColor(TFT_WHITE, TFT_BLACK);
     tft.drawString("WiFi连接中..", 30, 50);
-    Serial.print("[WiFi] Connecting...");
-    WiFi.mode(WIFI_STA); WiFi.begin(WIFI_SSID, WIFI_PASS);
-    // 以"站点模式"连接家中路由器（STA=作为客户端去连别人的热点，不是自己开热点）
-    for (int i=0; i<30; i++) { if (WiFi.status()==WL_CONNECTED) break; delay(500); Serial.print("."); }
-    wifiOk = (WiFi.status()==WL_CONNECTED);
-    // 最多等待 30×0.5 秒 = 15 秒：连上立即跳出，超时按失败处理
-    // wifiOk 记录最终结果：后续 NTP/天气/MQTT 都先判断它，WiFi 不通就不做联网
-    Serial.println(wifiOk?" OK":" FAIL");
-    tft.drawString(wifiOk?"WiFi已连接":"WiFi失败", 45, 75);
+    WiFi.mode(WIFI_STA);
+    if (netcfg_hasValidSsid()) {
+        const WatchNetConfig& cfg = netcfg_get();
+        Serial.printf("[WiFi] Connecting to %s...", cfg.ssid);
+        WiFi.begin(cfg.ssid, cfg.pass);
+        for (int i=0; i<12; i++) { if (WiFi.status()==WL_CONNECTED) break; delay(500); Serial.print("."); }
+        wifiOk = (WiFi.status()==WL_CONNECTED);
+        Serial.println(wifiOk ? " OK" : " FAIL");
+        tft.drawString(wifiOk ? "WiFi已连接" : "WiFi未连(后台重试)", 35, 75);
+    } else {
+        wifiOk = false;
+        Serial.println("[WiFi] No SSID configured, open Setup Portal in Device page");
+        tft.drawString("待手机热点配网", 35, 75);
+    }
 
-    // NTP 网络校时（北京时间 UTC+8）
+    // NTP 网络校时（北京时间 UTC+8）并回写硬件 RTC
     if (wifiOk) {
-        // 天气：自动 IP 定位 + 30分钟刷新
         configTime(8 * 3600, 0, "ntp.aliyun.com", "pool.ntp.org", "time.nist.gov");
-        // 配置 NTP 校时：时区 +8 小时（北京时间），同时提供 3 个 NTP 服务器轮流尝试
         Serial.println("[NTP] Syncing time...");
         int ntpWait = 0;
-        while (time(nullptr) < 1000000000 && ntpWait < 20) {
+        while (time(nullptr) < 1700000000 && ntpWait < 10) {
             delay(500); ntpWait++;
         }
-        if (time(nullptr) > 1000000000) Serial.println("[NTP] OK");
-        // 等待系统时间有效（时间戳 > 10 亿 ≈ 2001 年，说明已从 NTP 拿到时间），最多 20×0.5=10 秒
-        // 成功后系统时间就是北京时间：表盘/天气/闹钟都基于它
-        else Serial.println("[NTP] FAIL");
+        if (time(nullptr) > 1700000000) {
+            Serial.println("[NTP] OK");
+            rtc_writeFromSystem();
+        } else {
+            Serial.println("[NTP] Pending in loop");
+        }
     }
 
     // ---- BLE ----
@@ -299,12 +340,7 @@ void setup() {
     tft.setTextColor(TFT_ORANGE, TFT_BLACK);
     tft.drawString("BLE扫描中..", 35, 130);
 
-    // ---- MQTT（v29f: 连接延后到字体释放后，省 ~52KB 堆；此处仅 DNS 解析）----
-    if (wifiOk) {
-        if (WiFi.hostByName(MQTT_HOST, mqttIP)) { mqttIPResolved=true; Serial.printf("[MQTT] IP: %s\n", mqttIP.toString().c_str()); }
-        // 只做 DNS 解析：把 MQTT 域名换成 IP 存进 mqttIP（真正连接延后到字体释放后）
-        // v29f：启动阶段少做一次连接尝试，可省下约 52KB 堆，避免启动期内存紧张
-    }
+    // ---- MQTT 延后到字体卸载前仅保留配置加载，真正连接在下方执行 ----
 
     initTouch();
     // ===== 各功能板块初始化（按依赖顺序）=====
@@ -400,6 +436,70 @@ static void dismissHealthAlertCard() {
         sysMode = MODE_APPS;
         tft.loadFont(font_vlw);
         drawMainScreen();
+    }
+}
+
+// ===== 统一非阻塞网络与协同服务（息屏 / 表盘常亮 / 应用页 / 卡片期间全状态机复用）=====
+static void serviceNetworkAndCloud(unsigned long now) {
+    netcfg_wifiLoop(now, wifiOk);
+
+    if (netcfg_takeReconnectRequested()) {
+        mqtt_resetConnection();
+        if (netcfg_hasValidSsid()) {
+            const WatchNetConfig& cfg = netcfg_get();
+            WiFi.disconnect(false);
+            WiFi.begin(cfg.ssid, cfg.pass);
+        }
+    }
+
+    static bool ntpTriggered = false;
+    static unsigned long ntpTriggerMs = 0;
+    static bool rtcCalibrated = false;
+    if (wifiOk) {
+        if (!ntpTriggered) {
+            ntpTriggered = true;
+            ntpTriggerMs = now;
+            configTime(8 * 3600, 0, "ntp.aliyun.com", "pool.ntp.org", "time.nist.gov");
+        }
+        if (!rtcCalibrated && (now - ntpTriggerMs >= 10000) && time(nullptr) > 1700000000) {
+            rtcCalibrated = true;
+            rtc_writeFromSystem();
+        }
+
+        if (weather_needRefresh()) {
+            weather_fetch();
+            if (sysMode == MODE_APPS && currentPage == PAGE_WEATHER) drawMainScreen();
+        }
+
+        // 高频 MQTT 收包（100ms 周期，保证接警确认/控制指令毫秒级下达）
+        static unsigned long lastMqttFast = 0;
+        if (now - lastMqttFast >= 100) {
+            lastMqttFast = now;
+            if (mqtt.connected()) {
+                mqtt.loop();
+            } else if (mqttOk) {
+                mqttOk = false;
+            }
+        }
+
+        // 每 5 秒检查背景图下载 & 断线退避重连
+        static unsigned long lastMqttMaint = 0;
+        if (now - lastMqttMaint >= 5000) {
+            lastMqttMaint = now;
+            wallpaperProcessPending();
+            if (!mqtt.connected()) {
+                connectMQTT();
+            }
+        }
+
+        // 每 40 秒周期上报一次完整遥测
+        static unsigned long lastTelemetryPub = 0;
+        if (mqttOk && (now - lastTelemetryPub >= 40000)) {
+            lastTelemetryPub = now;
+            publishSensorData();
+        }
+    } else if (mqttOk) {
+        mqttOk = false;
     }
 }
 
@@ -602,28 +702,8 @@ void loop() {
             Serial.println("[PWR] Notify screen ON 3s");
         }
 
-        // WiFi/MQTT 保活 + 40s 周期上报（connectMQTT 内部已有堆保护，低堆自动跳过）
-        // ===== 息屏下的网络保活（每 5 秒一次）=====
-        // 1) 处理待下载背景图  2) WiFi 掉线自动重连（最多 3 秒）
-        // 3) MQTT 掉线重连     4) 每 40 秒周期上报一次传感器数据
-        static unsigned long lastSleepNet = 0;
-        if (now - lastSleepNet >= 5000) {
-            lastSleepNet = now;
-            wallpaperProcessPending();  // 表盘背景：息屏时也可下载图片
-            if (wifiOk && WiFi.status() != WL_CONNECTED) { wifiOk = false; Serial.println("[WiFi] Disconnected!"); }
-            if (!wifiOk) {
-                WiFi.reconnect();
-                for (int i=0;i<30&&WiFi.status()!=WL_CONNECTED;i++) delay(100);
-                if (WiFi.status()==WL_CONNECTED) { wifiOk=true; Serial.println("[WiFi] Reconnected!"); }
-            }
-            if (wifiOk) {
-                if (mqtt.connected()) {
-                    mqtt.loop();
-                    static unsigned long lastPub2 = 0;
-                    if (mqttOk && now-lastPub2>=40000) { lastPub2=now; publishSensorData(); }
-                } else { connectMQTT(); }
-            }
-        }
+        // 统一非阻塞网络保活（WiFi/MQTT/配网门户/40s 上报）
+        serviceNetworkAndCloud(now);
         delay(20);
         return;
     }
@@ -777,11 +857,8 @@ void loop() {
                 }
                 // 其他手势忽略，卡片继续显示到到期
             }
-            // 卡片显示中保持 MQTT 维护，不进入页面分支（避免重绘覆盖卡片）
-            if (wifiOk) {
-                if (mqtt.connected()) { mqtt.loop(); }
-                else { connectMQTT(); }
-            }
+            // 卡片显示中保持非阻塞网络与 MQTT 维护
+            serviceNetworkAndCloud(now);
             delay(20);
             return;
         }
@@ -809,11 +886,8 @@ void loop() {
                 return;
             }
         }
-        // 告警卡显示中保持 MQTT 维护，不进入页面绘制（避免覆盖卡片）
-        if (wifiOk) {
-            if (mqtt.connected()) { mqtt.loop(); }
-            else { connectMQTT(); }
-        }
+        // 告警卡显示中保持非阻塞网络与 MQTT 维护
+        serviceNetworkAndCloud(now);
         delay(20);
         return;
     }
@@ -861,6 +935,8 @@ void loop() {
                 drawPullDown();
             }
         }
+        // Stage 2 修复：表盘常亮期间照常执行网络与 MQTT 保活，彻底消除停在表盘页超过 1 分钟断连 Bug
+        serviceNetworkAndCloud(now);
         delay(50); return;
     }
     // ====== 模式B：应用页面 ======
@@ -888,39 +964,8 @@ void loop() {
         }
     }
 
-    // ===== WiFi 保活（每 3 秒检查一次）=====
-    // 掉线自动重连：最多等 6 秒（30×200ms）
-    static unsigned long lastWifi = 0;
-    if (now - lastWifi >= 3000) {
-        lastWifi = now;
-        if (wifiOk && WiFi.status()!=WL_CONNECTED) { wifiOk=false; Serial.println("[WiFi] Disconnected!"); }
-        if (!wifiOk) {
-            WiFi.reconnect();
-            for (int i=0;i<30&&WiFi.status()!=WL_CONNECTED;i++) delay(200);
-            if (WiFi.status()==WL_CONNECTED) { wifiOk=true; Serial.println("[WiFi] Reconnected!"); }
-        }
-    }
-
-    if (wifiOk) {
-        // 天气定时刷新（IP自动定位，30分钟间隔）
-
-
-        // ===== 联网功能（WiFi 可用时才执行）=====
-        // 天气：到 30 分钟刷新间隔就重拉（IP 自动定位城市）；正在天气页则重绘显示新数据
-        if (weather_needRefresh()) { weather_fetch(); if (currentPage == PAGE_WEATHER) drawMainScreen(); }
-        // MQTT 保活：每 5 秒 loop 处理收发 + 处理待下载背景图；MQTT 掉线自动重连
-        // 每 40 秒周期上报一次传感器数据（温度/湿度/气压/心率/血氧/UV/步数等）
-        static unsigned long lastMqtt = 0;
-        if (now - lastMqtt >= 5000) {
-            lastMqtt = now;
-            wallpaperProcessPending();  // 表盘背景：处理待下载图片
-            if (mqtt.connected()) {
-                mqtt.loop();
-                static unsigned long lastPub = 0;
-                if (mqttOk && now-lastPub>=40000) { lastPub=now; publishSensorData(); }
-            } else { connectMQTT(); }
-        }
-    }
+    // 统一非阻塞 WiFi/NTP/天气/MQTT 保活（绝不阻塞触摸响应）
+    serviceNetworkAndCloud(now);
 
     // 手势: 左→右滑动 → 回表盘 / 点击 → 处理板块
     // 手势: 左→右滑动 → 回表盘 / 点击 → 处理板块

@@ -3,6 +3,7 @@
 
 #include <Arduino.h>
 #include <TFT_eSPI.h>
+#include <ArduinoJson.h>
 
 /* ==========================================================
  * 闹钟模块
@@ -31,6 +32,9 @@ void alarm_init();
 
 // 保存到 NVS
 void alarm_save();
+
+// 从 Stage 1/Web/小程序下发的 JSON 数组同步闹钟列表并写入 NVS
+int alarm_syncFromJson(JsonArrayConst items);
 
 // 获取闹钟（0-5），越界返回 NULL
 AlarmItem* alarm_get(int index);
