@@ -154,7 +154,11 @@ function createWearableDb(dbPath = path.join(__dirname, '..', 'data', 'wearable.
   }
 
   function insertTelemetry(data) {
-    const ts = toNumOrNull(data.ts) ?? Date.now();
+    let ts = toNumOrNull(data.ts);
+    if (ts === null) {
+      const tsSec = toNumOrNull(data.ts_sec);
+      ts = (tsSec !== null && tsSec > 1700000000) ? Math.round(tsSec * 1000) : Date.now();
+    }
     const row = {
       ts,
       temp: toNumOrNull(data.temp),

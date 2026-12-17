@@ -38,5 +38,6 @@ void sport_savePersist();                  // 将今日步数/芯片基数/日�
 void sport_resetToday();                  // 清零今日步数
 const char* sport_activityName();         // 返回运动状态中文名
 bool sport_wristRaised();                 // 抬手检测（BMA423 TILT 中断状态，读即清；供息屏时抬手亮屏）
+bool sport_readAccelG(float* ax, float* ay, float* az); // 读取三轴加速度（单位 g，±4g 量程）
 
 #endif

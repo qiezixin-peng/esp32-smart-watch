@@ -22,6 +22,7 @@
 #include "../wallpaper/wallpaper.h"
 #include "../rtc/rtc.h"
 #include "../netcfg/netcfg.h"
+#include "../offline/offline_queue.h"
 #include <WiFi.h>
 
 extern int mqttLastRc;
@@ -613,7 +614,7 @@ void drawPageDevice() {
     snprintf(buf, sizeof(buf), "服务: %.20s:%u", cfg.mqttHost, cfg.mqttPort);
     tft.drawString(buf, 12, y); y += 18;
 
-    snprintf(buf, sizeof(buf), "运行:%ds  接收:%d条", seconds, sensorRxCount);
+    snprintf(buf, sizeof(buf), "运行:%ds  缓存:%d条", seconds, offline_pendingCount());
     tft.drawString(buf, 12, y);
 
     // 底部一键手机热点配网按钮（替代旧版无效的"按按钮返回首页"）
@@ -849,9 +850,13 @@ void drawPullDown() {
     tft.setTextColor(mqttOk ? TFT_GREEN : TFT_RED, PD_BG);
     snprintf(buf, sizeof(buf), "MQTT %s", mqttOk ? "\u5df2\u8fde\u63a5" : "\u672a\u8fde\u63a5");
     tft.drawString(buf, 50, y, 2); y += 20;
-    // 自动息屏开关（右下角，点击切换，main.cpp 下拉面板分支处理点击区域）
-    // 开关显示"自动息屏 开/关"，颜色绿/红；点击区域在 main.cpp 下拉面板分支判断
+    // 底部快捷开关：左下角「超省电」+ 右下角「自动息屏」（点击区域见 main.cpp）
     tft.loadFont(font_vlw);                     // font2 无中文字形，开关文字用 vlw 字体
+    tft.setTextColor(TFT_CYAN, PD_BG);
+    tft.drawString("超省电", 12, 210, 1);
+    tft.setTextColor(ultraEcoEnabled() ? TFT_GREEN : TFT_DARKGREY, PD_BG);
+    tft.drawString(ultraEcoEnabled() ? "开" : "关", 12 + tft.textWidth("超省电") + 6, 210, 1);
+
     tft.setTextColor(TFT_CYAN, PD_BG);
     tft.drawString("\u81ea\u52a8\u606f\u5c4f", 148, 210, 1);
     tft.setTextColor(autoSleepEnabled() ? TFT_GREEN : TFT_RED, PD_BG);

@@ -76,8 +76,15 @@ public:
 
             _lastRawIR = irVal;
 
-            // 手指检测：IR 值在 5000~200000 之间认为有手指按压
-            if (irVal > 5000 && irVal < 200000) {
+            // 手指检测：全功耗阈值 5000，微功耗接近模式自适应降阈至 2000 以便秒级唤醒
+            uint32_t touchThresh = _idlePowerSave ? 2000 : 5000;
+            if (irVal > touchThresh && irVal < 200000) {
+                if (_idlePowerSave) {
+                    setIdlePowerSave(false);
+                    _sampleCount = 0;
+                    _noFingerCount = 0;
+                    continue;
+                }
                 _noFingerCount = 0;
                 if (!_finger) {
                     _finger = true;
@@ -139,16 +146,31 @@ public:
     float readSpO2() const { return (_validSPO2 > 0) ? (float)_spo2 : 0.0f; }
     
     bool  isReady() const { return _ready; }           // 传感器是否就绪
+    bool  hasFinger() const { return _finger; }        // 是否有手指/皮肤佩戴
+    bool  isIdlePowerSave() const { return _idlePowerSave; } // 是否处于闲置降流模式
     long  readRawIR() const { return _lastRawIR; }     // 获取最近一次 IR 原始值
     int8_t  hrValid() const { return _validHR; }       // 心率数据是否有效
     int8_t  spo2Valid() const { return _validSPO2; }   // 血氧数据是否有效
+
+    // 无佩戴超过 15 秒时关闭红光并降低红外 LED 电流，省电约 75%；检测到靠近瞬间恢复
+    void setIdlePowerSave(bool idle) {
+        if (!_ready || idle == _idlePowerSave) return;
+        _idlePowerSave = idle;
+        if (idle) {
+            _sensor.setPulseAmplitudeRed(0x00);
+            _sensor.setPulseAmplitudeIR(0x08);
+        } else {
+            _sensor.setPulseAmplitudeRed(0x1F);
+            _sensor.setPulseAmplitudeIR(0x1F);
+        }
+    }
 
 private:
     static const int SAMPLE_SIZE = 100;  // 算法需要的每轮采样数
 
     // 重置所有内部状态
     void reset() {
-        _ready = false; _bpm = 0; _spo2 = 0; _finger = false;
+        _ready = false; _bpm = 0; _spo2 = 0; _finger = false; _idlePowerSave = false;
         _lastRawIR = 0; _sampleCount = 0; _noFingerCount = 0;
         _validSPO2 = 0; _validHR = 0; _heartRate = 0;
         _newResult = false; _hrCount = 0; _hrIdx = 0;
@@ -157,6 +179,7 @@ private:
 
     MAX30105 _sensor;           // SparkFun MAX30105 库对象
     bool  _ready;               // 初始化标志
+    bool  _idlePowerSave;       // 闲置低功耗标志
     float _bpm;                 // 心率值
     bool  _finger;              // 是否有手指按压
     long  _lastRawIR;           // 最近一次 IR 原始值

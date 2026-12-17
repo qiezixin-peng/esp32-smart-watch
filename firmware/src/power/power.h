@@ -36,6 +36,12 @@ void autoSleepInit();        // 上电读取 NVS 开关状态（默认开）
 bool autoSleepEnabled();     // 当前开关状态
 void autoSleepSet(bool on);  // 设置开关并保存 NVS
 
+// 超省电间歇同步开关（息屏 60 秒后关闭 WiFi，仅保留 BLE + 计步/跌倒，每 5 分钟或告警唤醒同步）
+bool ultraEcoEnabled();
+void ultraEcoSet(bool on);
+bool power_isWifiDutyPaused();
+void power_serviceEcoLoop(unsigned long now, bool hasUrgentAlarm, bool portalActive);
+
 // 电池电量百分比（根据电压线性换算）
 int getBatteryPercent();
 

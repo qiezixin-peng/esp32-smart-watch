@@ -40,6 +40,8 @@
 #include "wallpaper/wallpaper.h"
 #include "rtc/rtc.h"
 #include "netcfg/netcfg.h"
+#include "fall/fall.h"
+#include "offline/offline_queue.h"
 
 // ===== 网络配置（需与路由器/云平台一致）=====
 // WIFI_SSID/WIFI_PASS：家里 WiFi 账号密码
@@ -96,6 +98,7 @@ bool mqttIPResolved = false;
 // sensorTemp/Hum/Press：温度/湿度/气压；sensorBpm/Spo2/Uv：心率/血氧/紫外线
 float sensorTemp=0, sensorHum=0, sensorPress=0;
 float sensorBpm=0, sensorSpo2=0, sensorUv=0;
+int   sensorC3Bat = -1;
 volatile bool haveSensorData = false;
 // haveSensorData：是否收到过 BLE 数据（健康页判断"有无数据"用）
 // sensorRxCount：收到次数计数；pendingBuzz：请求马达震动标志；healthDirty：健康页待刷新标志
@@ -171,6 +174,14 @@ static unsigned long notifyCardUntil = 0;
 static bool notifyLight = false;          // 息屏通知卡片显示中（文件级，亮屏分支共用）
 static unsigned long notifyUntil = 0;     // 息屏卡片结束时间
 
+// ===== 跌倒预警 / SOS 求救全屏卡片 =====
+static bool  fallCardActive = false;
+static bool  fallCardWasSleep = false;
+static int   fallCardPrevMode = 0;
+static int   fallCardPrevPage = 0;
+static int   fallLastSecShown = -1;
+static int   fallLastStateDrawn = -1;
+
 // ===== 健康告警卡片（心率/血氧异常时全屏红卡提醒，3 秒后自动恢复）=====
 // healthAlertActive：告警卡显示中；healthAlertUntil：到期时间；healthAlertWasSleep：触发前是否息屏（到期恢复用）
 // healthAlertPrevMode/Page：触发前页面（到期后恢复原界面）
@@ -223,6 +234,7 @@ static void notifyCallback(BLERemoteCharacteristic*, uint8_t* pData, size_t len,
     p=strstr(buf,"\"bpm\":");   if(p) sensorBpm=atof(p+6);
     p=strstr(buf,"\"spo2\":");  if(p) sensorSpo2=atof(p+7);
     p=strstr(buf,"\"uv\":");    if(p) sensorUv=atof(p+5);
+    p=strstr(buf,"\"bat\":");   if(p) sensorC3Bat=atoi(p+6);
     // 标记"收到过数据"，健康页靠它区分"有数据/无数据"
     haveSensorData = true;
     // 健康阈值告警判断：仅当心率或血氧有有效读数时评估（0 = 未测到，跳过避免误报）
@@ -346,12 +358,14 @@ void setup() {
     // ===== 各功能板块初始化（按依赖顺序）=====
     // 触摸屏（FT6336 电容屏，走 I2C）
     sport_init();
-    // 运动传感器 BMA423：计步 + 活动识别 + 抬手检测（息屏抬手亮屏依赖它）
+    fall_init();
+    // 运动传感器 BMA423：计步 + 活动识别 + 抬手检测 + 跌倒状态机
     autoSleepInit();
-    // 自动息屏开关：读取 NVS 里上次保存的设置（默认开），下拉面板可切换并写回
+    // 自动息屏与超省电开关：读取 NVS 设置
     wf_init();
     // 表盘管理器：从 NVS 读取当前选中的表盘序号，加载内置表盘列表
     wallpaperInit();
+    offline_init();
     // 表盘背景模块：挂载 LittleFS（存背景图文件）+ 注册 JPEG 解码回调
     weather_init();
     // 天气模块：读取 NVS 缓存的上次城市/天气，避免每次开机都重新定位
@@ -420,6 +434,65 @@ static void drawHealthAlertCard() {
     tft.drawString("\u89e6\u6478\u53d6\u6d88", 88, 160);
 }
 
+static void drawFallAlertCard(int state, int secLeft) {
+    char buf[40];
+    tft.unloadFont();
+    tft.fillScreen(TFT_BLACK);
+    tft.loadFont(font_vlw);
+    tft.setTextSize(1);
+    if (state == FALL_STATE_COUNTDOWN) {
+        uint16_t bg = 0x6180;
+        tft.fillRoundRect(16, 26, 208, 188, 10, bg);
+        tft.drawRoundRect(16, 26, 208, 188, 10, TFT_ORANGE);
+        tft.setTextColor(TFT_YELLOW, bg);
+        tft.drawString("疑似跌倒预警", (240 - tft.textWidth("疑似跌倒预警")) / 2, 40);
+
+        snprintf(buf, sizeof(buf), "冲击峰值 %.1fg", fall_getPeakImpactG());
+        tft.setTextColor(TFT_WHITE, bg);
+        tft.drawString(buf, (240 - tft.textWidth(buf)) / 2, 72);
+
+        tft.unloadFont();
+        snprintf(buf, sizeof(buf), "%d", secLeft);
+        tft.setTextColor(TFT_WHITE, bg);
+        tft.drawString(buf, (240 - tft.textWidth(buf, 6)) / 2, 102, 6);
+        tft.loadFont(font_vlw);
+
+        tft.setTextColor(TFT_YELLOW, bg);
+        tft.drawString("秒后自动求救", (240 - tft.textWidth("秒后自动求救")) / 2, 154);
+        tft.setTextColor(0xBDF7, bg);
+        tft.drawString("点击屏幕取消误报", (240 - tft.textWidth("点击屏幕取消误报")) / 2, 184);
+    } else {
+        uint16_t bg = 0x5000;
+        tft.fillRoundRect(16, 30, 208, 180, 10, bg);
+        tft.drawRoundRect(16, 30, 208, 180, 10, TFT_RED);
+        tft.setTextColor(TFT_RED, bg);
+        tft.drawString("跌倒求救已发送", (240 - tft.textWidth("跌倒求救已发送")) / 2, 52);
+        tft.setTextColor(TFT_WHITE, bg);
+        tft.drawString("已通知基站与监护大屏", (240 - tft.textWidth("已通知基站与监护大屏")) / 2, 98);
+        snprintf(buf, sizeof(buf), "冲击峰值 %.1fg", fall_getPeakImpactG());
+        tft.drawString(buf, (240 - tft.textWidth(buf)) / 2, 130);
+        tft.setTextColor(TFT_DARKGREY, bg);
+        tft.drawString("双击屏幕解除报警", (240 - tft.textWidth("双击屏幕解除报警")) / 2, 174);
+    }
+}
+
+static void dismissFallAlertCard() {
+    if (fallCardWasSleep) {
+        prevPageBeforeSleep = (sysMode == MODE_APPS) ? currentPage : -1;
+        prevModeBeforeSleep = sysMode;
+        screenOff();
+    } else if (fallCardPrevMode == MODE_WATCHFACE) {
+        tft.unloadFont();
+        tft.fillScreen(TFT_BLACK);
+        wf_invalidateCache();
+    } else {
+        currentPage = fallCardPrevPage;
+        sysMode = MODE_APPS;
+        tft.loadFont(font_vlw);
+        drawMainScreen();
+    }
+}
+
 // 健康告警卡关闭：恢复触发前的界面（息屏→灭屏 / 表盘→重绘表盘 / 应用页→回原页）
 // 作用：告警卡到期或触摸取消后，把屏幕恢复到显示告警前的状态
 static void dismissHealthAlertCard() {
@@ -441,6 +514,8 @@ static void dismissHealthAlertCard() {
 
 // ===== 统一非阻塞网络与协同服务（息屏 / 表盘常亮 / 应用页 / 卡片期间全状态机复用）=====
 static void serviceNetworkAndCloud(unsigned long now) {
+    bool urgent = healthAlarm || (fall_getAlarmCode() > 0);
+    power_serviceEcoLoop(now, urgent, netcfg_isPortalActive());
     netcfg_wifiLoop(now, wifiOk);
 
     if (netcfg_takeReconnectRequested()) {
@@ -482,6 +557,13 @@ static void serviceNetworkAndCloud(unsigned long now) {
             }
         }
 
+        // 联网恢复后非阻塞断点续传 LittleFS 离线缓存（每 500ms 最多重放 2 条）
+        static unsigned long lastOfflineFlush = 0;
+        if (mqttOk && offline_pendingCount() > 0 && (now - lastOfflineFlush >= 500)) {
+            lastOfflineFlush = now;
+            offline_flushStep(mqtt, 2);
+        }
+
         // 每 5 秒检查背景图下载 & 断线退避重连
         static unsigned long lastMqttMaint = 0;
         if (now - lastMqttMaint >= 5000) {
@@ -498,8 +580,14 @@ static void serviceNetworkAndCloud(unsigned long now) {
             lastTelemetryPub = now;
             publishSensorData();
         }
-    } else if (mqttOk) {
-        mqttOk = false;
+    } else {
+        if (mqttOk) mqttOk = false;
+        // 断网 / 超省电关 WiFi 期间：每 60 秒将体征与步数快照写入 LittleFS 离线队列
+        static unsigned long lastOfflineSnap = 0;
+        if (now - lastOfflineSnap >= 60000) {
+            lastOfflineSnap = now;
+            publishSensorData();
+        }
     }
 }
 
@@ -535,8 +623,43 @@ void loop() {
             // 每 5 秒打印主循环心跳：确认程序活着、当前在哪个模式、屏幕开关状态
     }
 
-    // 运动板块：全页面持续计步（v29z: 原来只在运动页调用，导致表盘/主页晃动步数不累计不上报）
+    // 运动板块：全页面持续计步 + 50Hz 跌倒采样
     sport_handleLoop(&tft);
+    fall_tick(now);
+
+    // ===== 跌倒状态机跃迁处理（优先于息屏与常规界面）=====
+    if (fall_takeStateChanged()) {
+        int fst = fall_getState();
+        if (fst == FALL_STATE_COUNTDOWN || fst == FALL_STATE_SOS) {
+            bool wasOff = isScreenOff();
+            if (wasOff) {
+                screenOn();
+                tft.writecommand(0x11); delay(120);
+            }
+            if (!fallCardActive) {
+                fallCardWasSleep = wasOff;
+                fallCardPrevMode = sysMode;
+                fallCardPrevPage = currentPage;
+            }
+            notifyLight = false; notifyCardActive = false; healthAlertActive = false; pullDownActive = false;
+            fallCardActive = true;
+            fallLastStateDrawn = fst;
+            fallLastSecShown = (fst == FALL_STATE_COUNTDOWN) ? fall_getCountdownSec(now) : 0;
+            drawFallAlertCard(fst, fallLastSecShown);
+            buzz(fst == FALL_STATE_SOS ? 400 : 150);
+            power_serviceEcoLoop(now, true, netcfg_isPortalActive());
+            publishSensorData();
+            delay(20);
+            return;
+        } else if (fst == FALL_STATE_IDLE) {
+            if (fallCardActive) {
+                fallCardActive = false;
+                fallLastStateDrawn = -1;
+                dismissFallAlertCard();
+            }
+            publishSensorData();
+        }
+    }
     // ===== 全局计步 =====
     // 放在循环最前面、每帧都调用：任何页面（甚至息屏）都持续累计步数（v29z 起从运动页移到这里）
 
@@ -584,7 +707,7 @@ void loop() {
     // ====== 自动息屏（30s 无触摸，开关打开时）======
     // ====== 自动息屏：30 秒无操作就灭屏（开关在下拉面板，可关闭）======
     if (!isScreenOff() && autoSleepEnabled() && !clock_isRinging()
-        && !notifyLight && !notifyCardActive && !healthAlertActive   // 通知卡/健康告警卡显示中不自动息屏
+        && !notifyLight && !notifyCardActive && !healthAlertActive && !fallCardActive   // 卡片显示中不自动息屏
         && (now - gLastTouchMs >= 30000)) {
         prevPageBeforeSleep = (sysMode == MODE_APPS) ? currentPage : -1;   // v29j: 记录息屏前页面（唤醒后先表盘，左滑返回）
         prevModeBeforeSleep = sysMode;
@@ -737,11 +860,15 @@ void loop() {
             uint16_t pdx, pdy;
             int pdg = getGesture(&pdx, &pdy);
             if (pdg == GESTURE_TAP) {
-                // 自动息屏开关区域（下拉面板右下角，x 140~238，y 200~238）
-                if (pdx >= 140 && pdx <= 238 && pdy >= 200 && pdy <= 238) {
+                // 左下角：超省电模式开关（x 8~136, y 200~238）
+                if (pdx >= 8 && pdx <= 136 && pdy >= 200 && pdy <= 238) {
+                    ultraEcoSet(!ultraEcoEnabled());
+                    drawPullDown();
+                    buzz(20);
+                // 右下角：自动息屏开关（x 140~238, y 200~238）
+                } else if (pdx >= 140 && pdx <= 238 && pdy >= 200 && pdy <= 238) {
                     autoSleepSet(!autoSleepEnabled());
-                    // 点击面板右下角开关区域：翻转自动息屏设置（写 NVS 持久化），重绘面板刷新开关显示
-                    drawPullDown();   // 重绘面板刷新开关状态
+                    drawPullDown();
                     buzz(20);
                 } else {
                     buzz(20);
@@ -887,6 +1014,38 @@ void loop() {
             }
         }
         // 告警卡显示中保持非阻塞网络与 MQTT 维护
+        serviceNetworkAndCloud(now);
+        delay(20);
+        return;
+    }
+
+    // ===== 跌倒预警倒计时 / SOS 求救卡片显示中 =====
+    if (fallCardActive) {
+        int fst = fall_getState();
+        if (fst == FALL_STATE_COUNTDOWN) {
+            int secLeft = fall_getCountdownSec(now);
+            if (secLeft != fallLastSecShown && secLeft > 0) {
+                fallLastSecShown = secLeft;
+                drawFallAlertCard(FALL_STATE_COUNTDOWN, secLeft);
+                buzz(35);
+            }
+        }
+        if (touchAvailable) {
+            uint16_t fx, fy;
+            int fg = getGesture(&fx, &fy);
+            if ((fst == FALL_STATE_COUNTDOWN && (fg == GESTURE_TAP || fg == GESTURE_DTAP)) ||
+                (fst == FALL_STATE_SOS && fg == GESTURE_DTAP)) {
+                buzz(30);
+                fall_cancel();
+                fall_takeStateChanged();
+                fallCardActive = false;
+                fallLastStateDrawn = -1;
+                dismissFallAlertCard();
+                publishSensorData();
+                delay(20);
+                return;
+            }
+        }
         serviceNetworkAndCloud(now);
         delay(20);
         return;

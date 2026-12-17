@@ -1,4 +1,5 @@
 #include "netcfg.h"
+#include "../power/power.h"
 #include <WiFi.h>
 #include <WebServer.h>
 #include <DNSServer.h>
@@ -267,8 +268,8 @@ void netcfg_wifiLoop(unsigned long now, bool& wifiOkOut) {
     }
     wifiOkOut = connected;
 
-    // 非阻塞重连：仅在非配网模式且配置了真实 SSID 时，每 15 秒发起一次异步重连
-    if (!connected && !_portalActive && netcfg_hasValidSsid()) {
+    // 非阻塞重连：仅在非配网模式、未处于超省电 WiFi 休眠且配置了真实 SSID 时，每 15 秒发起一次异步重连
+    if (!connected && !_portalActive && !power_isWifiDutyPaused() && netcfg_hasValidSsid()) {
         if (_lastReconnectAttemptMs == 0 || (now - _lastReconnectAttemptMs >= 15000UL)) {
             _lastReconnectAttemptMs = now;
             Serial.printf("[WiFi] Non-blocking reconnect -> %s\n", _cfg.ssid);

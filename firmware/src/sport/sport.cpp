@@ -23,6 +23,9 @@
 #include <time.h>
 #include "bma423/bma423.h"
 #include "bma423/bma4.h"
+#include "../fall/fall.h"
+
+extern bool gFallDetectEnabled;
 
 /* ===== 全局运动状态 ===== */
 /* ===== 全局运动状态（跨文件使用）===== */
@@ -203,11 +206,10 @@ bool sport_init()
         }
     }
 
-    // 5. 配置加速度计：100Hz、±2g、普通滤波、连续模式
-    // 采样率 100Hz 足够计步/抬手；量程 ±2g 灵敏度最高（重力约 1g）
+    // 5. 配置加速度计：100Hz、±4g（12-bit 灵敏度 512 LSB/g，支持跌倒冲击峰值采样）
     struct bma4_accel_config accelCfg;
     accelCfg.odr       = BMA4_OUTPUT_DATA_RATE_100HZ;
-    accelCfg.range     = BMA4_ACCEL_RANGE_2G;
+    accelCfg.range     = BMA4_ACCEL_RANGE_4G;
     accelCfg.bandwidth = BMA4_ACCEL_NORMAL_AVG4;
     accelCfg.perf_mode = BMA4_CONTINUOUS_MODE;
     if (bma4_set_accel_config(&accelCfg, &bmaDev) != BMA4_OK) {
@@ -357,17 +359,40 @@ bool sport_wristRaised()
     return false;
 }
 
+bool sport_readAccelG(float* ax, float* ay, float* az)
+{
+    if (!sportAvailable || !ax || !ay || !az) return false;
+    struct bma4_accel acc;
+    if (bma4_read_accel_xyz(&acc, &bmaDev) != BMA4_OK) return false;
+    // ±4g + 12-bit 分辨率：512 LSB/g
+    *ax = (float)acc.x / 512.0f;
+    *ay = (float)acc.y / 512.0f;
+    *az = (float)acc.z / 512.0f;
+    return true;
+}
+
 /* ==========================================================
- * 周期刷新：读取步数/活动，重算距离卡路里（500ms 节流）
+ * 周期刷新：50Hz 跌倒采样 + 200ms 计步/活动识别
  * 调用方：main loop 每帧调用；内部自行节流
  * ========================================================== */
-// 作用：后台计步循环：读芯片步数→算距离/卡路里→每5秒存NVS（任何页面都运行）
-// main loop 每帧调用，内部 200ms 节流；即使息屏/在其他页面也在累计步数
+// 作用：后台运动与跌倒采样循环（任何页面/息屏都运行）
 void sport_handleLoop(TFT_eSPI* tft)
 {
-    static unsigned long lastRead = 0;
+    if (!sportAvailable) return;
     unsigned long now = millis();
-    if (!sportAvailable || now - lastRead < 200) return;
+
+    // 50Hz（20ms 间隔）高频采样三轴加速度，喂给跌倒检测三段式状态机
+    static unsigned long lastFallSample = 0;
+    if (now - lastFallSample >= 20) {
+        lastFallSample = now;
+        float gx = 0.0f, gy = 0.0f, gz = 0.0f;
+        if (sport_readAccelG(&gx, &gy, &gz)) {
+            fall_feedSample(gx, gy, gz, now, gFallDetectEnabled);
+        }
+    }
+
+    static unsigned long lastRead = 0;
+    if (now - lastRead < 200) return;
     lastRead = now;
 
     uint32_t steps = 0;

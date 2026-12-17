@@ -19,6 +19,7 @@
 #include "sensors/bme280.h"
 #include "sensors/max30102.h"
 #include "sensors/ltr390.h"
+#include "sensors/battery.h"
 
 // BLE 服务 UUID（与 T-Watch 端必须一致）
 #define SERVICE_UUID        "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
@@ -28,9 +29,11 @@
 BME280Sensor   bme(5, 6, 0x76);   // 温湿度气压
 MAX30102Sensor heart;               // 心率血氧
 LTR390Sensor   uv;                  // 紫外线
+BatteryMonitor bat;                 // 锂电池分压电量采样
 
 static int sendCount = 0;           // 已发送数据包计数器
 static unsigned long lastPrint = 0; // 上次读取时间
+static unsigned long lastFingerMs = 0; // 最近一次检测到佩戴时间
 
 // 扫描 I2C 总线上的所有设备（调试用）
 void scanI2C() {
@@ -45,8 +48,9 @@ void scanI2C() {
 
 void setup() {
     Serial.begin(115200);
+    setCpuFrequencyMhz(80);   // 降至 80MHz 运行以显著降低手环电池消耗
     delay(2000);
-    Serial.println("\n=== C3 v47 Sensor Hub ===\n");
+    Serial.println("\n=== C3 v48 Low-Power Sensor Hub ===\n");
 
     Wire.begin(5, 6);
     Wire.setClock(50000);  // I2C 降速至 50kHz，提高稳定性
@@ -54,11 +58,13 @@ void setup() {
     scanI2C();  // 调试：打印所有 I2C 设备
 
     delay(100);
+    bat.begin();     // 初始化电池分压 ADC
     bme.begin();     // 初始化 BME280
     delay(50);
     heart.begin();   // 初始化 MAX30102
     delay(50);
     uv.begin();      // 初始化 LTR390
+    lastFingerMs = millis();
 
     // 启动 BLE 广播，等待 T-Watch 连接
     bleServerInit("C3-Sensor", SERVICE_UUID, CHARACTERISTIC_UUID);
@@ -81,14 +87,24 @@ void loop() {
         float bpm  = heart.readHeartRate();
         float spo2 = heart.readSpO2();
 
-        // 读取 LTR390
+        // 读取 LTR390 & 电池电量
         uv.update();
         float uvVal = uv.readUV();
+        int batPct = bat.readPercent();
+
+        // MAX30102 闲置 15 秒无佩戴自动降流节能；检测到手指靠近立即恢复
+        if (heart.hasFinger() || heart.readRawIR() > 2000) {
+            lastFingerMs = millis();
+            if (heart.isIdlePowerSave()) heart.setIdlePowerSave(false);
+        } else if (!heart.isIdlePowerSave() && (millis() - lastFingerMs >= 15000UL)) {
+            heart.setIdlePowerSave(true);
+            Serial.println("[MAX30102] Idle 15s -> low-power proximity mode");
+        }
 
         // 串口打印传感器读数
         Serial.println("--- Sensor Readings ---");
-        Serial.printf("Temp: %.1f C  Hum: %.0f %%  Press: %.0f hPa  IR=%ld\n",
-            t, h, p, heart.readRawIR());
+        Serial.printf("Temp: %.1f C  Hum: %.0f %%  Press: %.0f hPa  IR=%ld  Bat=%d%%\n",
+            t, h, p, heart.readRawIR(), batPct);
         if (heart.hrValid()) {
             Serial.printf("HR: %.0f bpm (OK)  SpO2: %.0f%%%s  UV: %.1f\n",
                 bpm,
@@ -100,12 +116,12 @@ void loop() {
         }
         Serial.printf("BLE %s\n", bleDeviceConnected ? "connected" : "waiting for connection...");
 
-        // 如果 BLE 已连接，发送 JSON 数据
+        // 如果 BLE 已连接，发送 JSON 数据（附带手环电量 bat）
         if (bleDeviceConnected) {
             char msg[256];
             snprintf(msg, sizeof(msg),
-                "{\"temp\":%.1f,\"hum\":%.0f,\"press\":%.0f,\"bpm\":%.0f,\"spo2\":%.0f,\"uv\":%.0f}",
-                t, h, p, bpm, spo2, uvVal);
+                "{\"temp\":%.1f,\"hum\":%.0f,\"press\":%.0f,\"bpm\":%.0f,\"spo2\":%.0f,\"uv\":%.0f,\"bat\":%d}",
+                t, h, p, bpm, spo2, uvVal, batPct);
             bleServerNotify(msg);
             Serial.printf("[%d] Sent: %s\n", sendCount, msg);
             sendCount++;

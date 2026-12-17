@@ -3,7 +3,9 @@
  */
 
 #include "power.h"
+#include "../netcfg/netcfg.h"
 #include <Preferences.h>
+#include <WiFi.h>
 #include <TFT_eSPI.h>
 extern TFT_eSPI tft;   // 定义在 main.cpp
 
@@ -13,42 +15,68 @@ extern TFT_eSPI tft;   // 定义在 main.cpp
 // 当前是否处于息屏状态（防重复执行）
 static bool _screenOff = false;
 
-/* ===== 自动息屏开关（NVS 持久化，默认开）===== */
+/* ===== 自动息屏 & 超省电间歇同步开关（NVS 持久化）===== */
 static bool _autoSleep = true;
+static bool _ultraEco  = false;
+static unsigned long _screenOffMs = 0;
+static bool _wifiDutyPaused = false;
+static unsigned long _wifiPauseStartMs = 0;
+static unsigned long _wifiWakeWindowEndMs = 0;
 
-// 作用：息屏（关闭背光供电 LDO2）
+static void wakeWifiForSync(bool modemSleep) {
+    if (!_wifiDutyPaused) return;
+    _wifiDutyPaused = false;
+    WiFi.mode(WIFI_STA);
+    WiFi.setSleep(modemSleep ? WIFI_PS_MAX_MODEM : WIFI_PS_NONE);
+    if (netcfg_hasValidSsid()) {
+        const WatchNetConfig& cfg = netcfg_get();
+        WiFi.begin(cfg.ssid, cfg.pass);
+    }
+    Serial.println("[PWR] Eco WiFi resumed");
+}
+
+// 作用：息屏（LCD 休眠 + 降频 80MHz + WiFi Modem-Sleep）
 void screenOff() {
     if (_screenOff) return;
     // v29j: 不再切断 LDO2 —— FT6336 触摸由 LDO2 供电，断电后双击唤醒失效（实测息屏后触摸无响应）。
-    // 改用 LCD SLEEP IN + 背光拉低：视觉全黑，触摸保持可用，功耗主要省在 LCD 睡眠 + 背光关。
     digitalWrite(TFT_BL, LOW);   // 背光拉低
     tft.writecommand(0x10);      // LCD SLEEP IN
     delay(5);
     _screenOff = true;
-    Serial.println("[PWR] Screen OFF (SLEEP IN, LDO2 kept for touch)");
+    _screenOffMs = millis();
+    _wifiWakeWindowEndMs = 0;
+    if (!netcfg_isPortalActive()) {
+        WiFi.setSleep(WIFI_PS_MAX_MODEM);
+        setCpuFrequencyMhz(80);
+    }
+    Serial.println("[PWR] Screen OFF (80MHz + ModemSleep, LDO2 kept for touch)");
 }
 
-// 作用：亮屏
+// 作用：亮屏（立即恢复 240MHz 与 WiFi 全速响应）
 void screenOn() {
     if (!_screenOff) return;
-    // v29j: LDO2 从未切断；恢复 LCD + 背光
+    setCpuFrequencyMhz(240);
+    wakeWifiForSync(false);
+    WiFi.setSleep(WIFI_PS_NONE);
     tft.writecommand(0x11);      // LCD SLEEP OUT
     delay(120);
     digitalWrite(TFT_BL, HIGH);  // 背光拉高
     _screenOff = false;
-    Serial.println("[PWR] Screen ON");
+    Serial.println("[PWR] Screen ON (240MHz)");
 }
 
 bool isScreenOff() { return _screenOff; }
 
-// 作用：初始化自动息屏参数
+// 作用：初始化自动息屏与超省电参数
 void autoSleepInit() {
     Preferences prefs;
     if (prefs.begin("twatch", true)) {
         _autoSleep = prefs.getBool("autosleep", true);
+        _ultraEco  = prefs.getBool("ultraeco", false);
         prefs.end();
     }
-    Serial.printf("[PWR] AutoSleep %s\n", _autoSleep ? "ON" : "OFF");
+    Serial.printf("[PWR] AutoSleep=%s UltraEco=%s\n",
+                  _autoSleep ? "ON" : "OFF", _ultraEco ? "ON" : "OFF");
 }
 
 bool autoSleepEnabled() { return _autoSleep; }
@@ -62,6 +90,59 @@ void autoSleepSet(bool on) {
         prefs.end();
     }
     Serial.printf("[PWR] AutoSleep -> %s\n", _autoSleep ? "ON" : "OFF");
+}
+
+bool ultraEcoEnabled() { return _ultraEco; }
+
+void ultraEcoSet(bool on) {
+    _ultraEco = on;
+    Preferences prefs;
+    if (prefs.begin("twatch", false)) {
+        prefs.putBool("ultraeco", _ultraEco);
+        prefs.end();
+    }
+    if (!_ultraEco && _wifiDutyPaused) {
+        wakeWifiForSync(_screenOff);
+    }
+    Serial.printf("[PWR] UltraEco -> %s\n", _ultraEco ? "ON" : "OFF");
+}
+
+bool power_isWifiDutyPaused() {
+    return _wifiDutyPaused;
+}
+
+void power_serviceEcoLoop(unsigned long now, bool hasUrgentAlarm, bool portalActive) {
+    if (portalActive || !_ultraEco || !_screenOff) {
+        if (_wifiDutyPaused) wakeWifiForSync(_screenOff && !portalActive);
+        return;
+    }
+
+    if (hasUrgentAlarm) {
+        if (_wifiDutyPaused) {
+            _wifiWakeWindowEndMs = now + 45000UL;
+            wakeWifiForSync(true);
+        }
+        return;
+    }
+
+    if (_wifiDutyPaused) {
+        // 超省电模式下每 5 分钟唤醒一次 WiFi 上传离线缓存（持续 35 秒）
+        if (now - _wifiPauseStartMs >= 300000UL) {
+            _wifiWakeWindowEndMs = now + 35000UL;
+            wakeWifiForSync(true);
+        }
+        return;
+    }
+
+    // 息屏满 60 秒且不在同步窗口内 → 关闭 WiFi 射频进入深度省电（仅保持 BLE + BMA423）
+    bool inWakeWindow = (_wifiWakeWindowEndMs != 0 && now < _wifiWakeWindowEndMs);
+    if (!inWakeWindow && (now - _screenOffMs >= 60000UL)) {
+        _wifiDutyPaused = true;
+        _wifiPauseStartMs = now;
+        WiFi.disconnect(true);
+        WiFi.mode(WIFI_OFF);
+        Serial.println("[PWR] UltraEco: WiFi OFF (BLE+BMA423 active, offline cache ON)");
+    }
 }
 
 // 作用：读 AXP202 电源芯片寄存器

@@ -6,8 +6,11 @@
 #include "../clock/alarm.h"
 #include "../clock/clock.h"
 #include "../ui/ui.h"
+#include "../fall/fall.h"
+#include "../offline/offline_queue.h"
 #include <ArduinoJson.h>
 #include <math.h>
+#include <time.h>
 
 /* ==========================================================
  * MQTT 模块 — 实现（Stage 2 升级：自研平台双向协同 + 单机容错）
@@ -19,10 +22,12 @@
 
 extern float sensorTemp, sensorHum, sensorPress;
 extern float sensorBpm, sensorSpo2, sensorUv;
+extern int   sensorC3Bat;
 extern volatile bool haveSensorData;
 extern int   seconds;
 extern bool  healthAlarm;
 extern bool  bleConnected;
+extern bool  wifiOk;
 
 extern int  gHrHighThresh, gHrLowThresh, gSpo2LowThresh;
 extern bool gFallDetectEnabled;
@@ -71,6 +76,10 @@ void mqttCallback(char* topic, byte* payload, unsigned int len) {
         memcpy(buf, payload, n);
         buf[n] = 0;
         notifyParse(buf);
+        if (strstr(buf, "\u63a5\u8b66") != nullptr || strstr(buf, "接警") != nullptr) {
+            fall_cancel();
+            Serial.println("[FALL] Alert acknowledged via notify downlink");
+        }
         return;
     }
 
@@ -118,6 +127,10 @@ void mqttCallback(char* topic, byte* payload, unsigned int len) {
                 const char* target = doc["target"] | "unknown";
                 Serial.printf("[IR] Received remote IR request target=%s (Stage 4 driver hook)\n", target);
                 pendingBuzz = true;
+            } else if (strcmp(cmd, "ack_alert") == 0) {
+                fall_cancel();
+                pendingBuzz = true;
+                Serial.println("[FALL] Cancelled via ack_alert command");
             }
             return;
         }
@@ -128,10 +141,8 @@ void mqttCallback(char* topic, byte* payload, unsigned int len) {
     }
 }
 
-// 作用：上报传感器、运动与设备电量数据（C3 未连接时也正常上报主表步数与电量）
+// 作用：上报传感器、运动、跌倒状态与设备电量（在线直发，断网自动写入 LittleFS 离线队列）
 void publishSensorData() {
-    if (!mqttOk) return;
-
     extern void sport_savePersist();
     sport_savePersist();
 
@@ -153,20 +164,37 @@ void publishSensorData() {
     }
 
     doc["alarm"] = healthAlarm ? 1 : 0;
-    doc["fall_alarm"] = 0;
-    doc["rssi"] = WiFi.RSSI();
+    doc["fall_alarm"] = fall_getAlarmCode();
+    doc["rssi"] = wifiOk ? WiFi.RSSI() : 0;
     doc["uptime"] = seconds;
     doc["steps"] = sportAvailable ? sportSteps : 0;
     doc["dist"] = sportAvailable ? roundf(sportDistanceKm * 1000.0f * 10.0f) / 10.0f : 0.0f;
     doc["cal"] = sportAvailable ? roundf(sportCalories * 10.0f) / 10.0f : 0.0f;
     doc["watch_bat"] = getBatteryPercent();
+    if (sensorC3Bat >= 0) {
+        doc["c3_bat"] = sensorC3Bat;
+    }
     doc["charging"] = isCharging() ? 1 : 0;
     doc["ble_ok"] = bleConnected ? 1 : 0;
 
-    char json[384];
+    time_t nowSec = time(nullptr);
+    if (nowSec > 1700000000) {
+        doc["ts_sec"] = (uint32_t)nowSec;
+    }
+
+    char json[416];
+    bool onlineReady = (wifiOk && mqttOk && mqtt.connected());
+    if (onlineReady) {
+        serializeJson(doc, json, sizeof(json));
+        if (mqtt.publish("attributes", json)) {
+            Serial.printf("[MQTT] Sent: %s\n", json);
+            return;
+        }
+    }
+
+    doc["offline_replayed"] = 1;
     serializeJson(doc, json, sizeof(json));
-    mqtt.publish("attributes", json);
-    Serial.printf("[MQTT] Sent: %s\n", json);
+    offline_enqueue(json);
 }
 
 static void mqttDiagHandshake(const WatchNetConfig& cfg, const char* cid) {

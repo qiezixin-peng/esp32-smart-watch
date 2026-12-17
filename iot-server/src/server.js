@@ -312,7 +312,18 @@ function createIotPlatform(options = {}) {
       raw_json: rawStr
     });
 
-    const alertSpec = evaluateAlert(row);
+    const isOfflineReplay = Boolean(Number(payload.offline_replayed || 0));
+    if (isOfflineReplay) {
+      const tStr = new Date(row.ts).toTimeString().slice(0, 8);
+      pushLog({
+        category: 'offline',
+        direction: 'uplink',
+        summary: `[断点续传] 已补录离线历史记录 (${tStr} · 步数 ${row.steps})`
+      });
+    }
+
+    const shouldEvaluateAlert = !isOfflineReplay || Number(row.fall_alarm || 0) >= 2;
+    const alertSpec = shouldEvaluateAlert ? evaluateAlert(row) : null;
     if (alertSpec) {
       const currentActive = db.getActiveAlerts();
       if (!currentActive.some((a) => a.type === alertSpec.type)) {
@@ -348,7 +359,7 @@ function createIotPlatform(options = {}) {
           topology: buildTopology()
         });
       }
-    } else {
+    } else if (!isOfflineReplay) {
       const recovered = db.recoverVitalAlerts(Date.now());
       const remaining = db.getActiveAlerts();
       if (recovered > 0 && remaining.length === 0) {
