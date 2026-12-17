@@ -28,7 +28,9 @@ extern int sysMode;
 #define PAGE_CLOCK   8
 #define PAGE_SPORT   9
 #define PAGE_NOTIFY  10
-#define PAGE_COUNT   11
+#define PAGE_VOICE   11
+#define PAGE_IR      12
+#define PAGE_COUNT   13
 
 extern int currentPage;
 
@@ -52,6 +54,8 @@ void drawPageWeather();
 void drawPageClock();
 void drawPageSport();
 void drawPageNotify();
+void drawPageVoice();
+void drawPageIr();
 void refreshPageSport();
 void drawPullDown();
 void refreshPullDownTime();

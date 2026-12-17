@@ -7,6 +7,13 @@ const Aedes = require('aedes');
 const { WebSocketServer } = require('ws');
 const { createWearableDb } = require('./db');
 const { createSimulator } = require('./simulator');
+const {
+  synthesizeChimeWavBase64,
+  inspectWavBuffer,
+  parseChineseVoiceIntent,
+  maybeEnhanceWithExternalLlm,
+  generateAiHealthReport
+} = require('./ai_service');
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -60,11 +67,32 @@ function readJsonBody(req, maxBytes = 1024 * 1024) {
   });
 }
 
+function readRawBody(req, maxBytes = 4 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on('data', (chunk) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        reject(Object.assign(new Error('Request body too large'), { statusCode: 413 }));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
 function sendJson(res, statusCode, data) {
   const body = JSON.stringify(data);
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-store'
+    'Cache-Control': 'no-store',
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type'
   });
   res.end(body);
 }
@@ -581,6 +609,111 @@ function createIotPlatform(options = {}) {
       return;
     }
 
+    if (req.method === 'POST' && pathname === '/api/wallpaper') {
+      const body = await readJsonBody(req, 128 * 1024);
+      const rawB64 = String(body.b64 || '').trim();
+      const cleanB64 = rawB64.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '');
+      if (!cleanB64) {
+        sendJson(res, 400, { ok: false, error: '壁纸 Base64 数据 b64 不能为空' });
+        return;
+      }
+      if (cleanB64.length > 24000) {
+        sendJson(res, 413, { ok: false, error: '壁纸编码超过手表 MQTT 单包 24000 字符上限，请适当降低画质' });
+        return;
+      }
+      await publishMqtt('data/wallpaper/set', { b64: cleanB64 });
+      pushLog({
+        category: 'wallpaper',
+        direction: 'downlink',
+        summary: `[壁纸下发] 已向手表推送 240x240 表盘背景图 (${cleanB64.length} B)`
+      });
+      sendJson(res, 200, { ok: true, length: cleanB64.length });
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/voice/ask') {
+      const contentType = String(req.headers['content-type'] || '').toLowerCase();
+      let transcript = '';
+      let wavInfo = null;
+
+      if (contentType.includes('audio/wav') || contentType.includes('application/octet-stream')) {
+        const audioBuf = await readRawBody(req);
+        wavInfo = inspectWavBuffer(audioBuf);
+        if (!wavInfo.valid) {
+          sendJson(res, 400, { ok: false, error: `无效音频流: ${wavInfo.reason}` });
+          return;
+        }
+        transcript = String(searchParams.get('text') || '我现在心率和步数正常吗');
+      } else {
+        const body = await readJsonBody(req, 2 * 1024 * 1024);
+        if (body.audio_b64) {
+          const decoded = Buffer.from(String(body.audio_b64), 'base64');
+          wavInfo = inspectWavBuffer(decoded);
+        }
+        transcript = String(body.text || '我现在心率和步数正常吗').trim();
+      }
+
+      const context = {
+        latest: db.getLatestTelemetry(),
+        sport: db.getSportAggregations(),
+        thresholds: db.getSetting('thresholds'),
+        activeAlerts: db.getActiveAlerts()
+      };
+
+      const nlu = parseChineseVoiceIntent(transcript, context);
+      const replyText = await maybeEnhanceWithExternalLlm(transcript, nlu, context);
+      const action = nlu.action || { type: 'none' };
+
+      if (action.type === 'ir_send') {
+        await publishMqtt('attributes', { cmd: 'ir_send', target: action.target });
+      } else if (action.type === 'set_alarm') {
+        const currentAlarms = db.getSetting('alarms') || [];
+        const nextId = currentAlarms.reduce((m, a) => Math.max(m, Number(a.id || 0)), 0) + 1;
+        const nextAlarms = [
+          ...currentAlarms.slice(0, 9),
+          { id: nextId, time: action.time, label: action.label, enabled: true }
+        ];
+        db.setSetting('alarms', nextAlarms);
+        await publishMqtt('attributes', { cmd: 'alarms', items: nextAlarms });
+        broadcastWs({ event: 'settings', settings: db.getAllSettings() });
+      } else if (action.type === 'set_threshold') {
+        const cur = db.getSetting('thresholds');
+        const next = { ...cur, ...action.patch };
+        db.setSetting('thresholds', next);
+        await publishMqtt('attributes', { cmd: 'config', ...next });
+        broadcastWs({ event: 'settings', settings: db.getAllSettings() });
+      } else if (action.type === 'command') {
+        await publishMqtt('attributes', { cmd: action.cmd });
+      } else if (action.type === 'ack_alert') {
+        await acknowledgeWorkflow(action.ackBy || 'AI语音助手');
+      }
+
+      const audioSuffix = wavInfo ? ` (麦克风 ${wavInfo.durationMs}ms · 峰值 ${wavInfo.peak})` : '';
+      pushLog({
+        category: 'voice',
+        direction: 'loop',
+        summary: `[AI语音协同] 问：「${transcript}」${audioSuffix} → 答：${replyText}`
+      });
+
+      const audioWavB64 = synthesizeChimeWavBase64(nlu.toneKind || 'ok');
+      sendJson(res, 200, {
+        ok: true,
+        intent: nlu.intent,
+        transcript,
+        reply: replyText,
+        action,
+        wavInfo,
+        audio_wav_b64: audioWavB64
+      });
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/ai/health-report') {
+      const report = generateAiHealthReport(db);
+      sendJson(res, 200, report);
+      return;
+    }
+
     if (req.method === 'POST' && pathname === '/api/sim') {
       if (!simulator) {
         sendJson(res, 400, { ok: false, error: '当前服务未开启内置仿真器（请使用 --with-sim 启动）' });
@@ -635,6 +768,15 @@ function createIotPlatform(options = {}) {
       const pathname = decodeURIComponent(reqUrl.pathname);
 
       if (pathname.startsWith('/api/')) {
+        if (req.method === 'OPTIONS') {
+          res.writeHead(204, {
+            'Access-Control-Allow-Origin': '*',
+            'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+            'Access-Control-Allow-Headers': 'Content-Type'
+          });
+          res.end();
+          return;
+        }
         await handleApiRoute(req, res, pathname, reqUrl.searchParams);
         return;
       }

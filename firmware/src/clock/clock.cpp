@@ -4,6 +4,7 @@
 #include "timer.h"
 #include "../touch/touch.h"
 #include "../power/power.h"
+#include "../audio/audio.h"
 #include <time.h>
 
 extern TFT_eSPI tft;
@@ -259,6 +260,7 @@ void clock_drawRinging(TFT_eSPI* tft) {
         digitalWrite(MOTOR, LOW);
         motorOn = false;
     }
+    audio_playAlarmChime();
 }
 
 // 作用：响铃界面点击处理（双击关闭）

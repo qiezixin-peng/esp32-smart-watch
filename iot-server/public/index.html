@@ -257,10 +257,32 @@
           </form>
         </section>
 
+        <!-- AI 语音控表与 7 日健康评估 -->
+        <section class="panel">
+          <div class="panel-header">
+            <h2>4. 端云 AI 语音控表与健康评估</h2>
+            <span class="badge-mini">Stage 4</span>
+          </div>
+          <form id="voiceAskForm" class="voice-ask-row">
+            <input type="text" id="inputVoiceText" placeholder="输入或模拟手表语音指令，如：明天07:30提醒我晨练" maxlength="64" required />
+            <button type="submit" class="btn primary">执行</button>
+          </form>
+          <div class="voice-chips">
+            <button type="button" class="btn outline voice-chip" data-prompt="我现在心率和步数正常吗">问体征</button>
+            <button type="button" class="btn outline voice-chip" data-prompt="帮我定一个明天早上07:30晨练闹钟">语音定闹钟</button>
+            <button type="button" class="btn outline voice-chip" data-prompt="帮我打开客厅空调">语音开空调</button>
+          </div>
+          <div id="voiceReplyBox" class="ai-reply-box">等待手表麦克风或大屏下达语音协同指令...</div>
+          <div class="ai-report-head">
+            <button id="btnAiReport" type="button" class="btn success full">生成 7 日 AI 健康评估与运动处方</button>
+          </div>
+          <div id="aiReportBox" class="ai-report-box hidden"></div>
+        </section>
+
         <!-- 实时协同指令与告警日志 -->
         <section class="panel log-panel">
           <div class="panel-header">
-            <h2>4. 多端协同流水日志</h2>
+            <h2>5. 多端协同流水日志</h2>
             <span class="muted">实时</span>
           </div>
           <ul id="eventLogList" class="log-list"></ul>

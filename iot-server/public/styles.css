@@ -677,6 +677,47 @@ input:focus {
 .log-item.loop { border-left-color: var(--emerald); }
 .log-item.sim { border-left-color: var(--amber); }
 
+/* AI 语音协同与 7 日评估面板 */
+.voice-ask-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+}
+
+.voice-chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.voice-chip {
+  padding: 5px 9px;
+  font-size: 11.5px;
+}
+
+.ai-reply-box,
+.ai-report-box {
+  margin-top: 9px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #e0f2fe;
+}
+
+.ai-report-head {
+  margin-top: 9px;
+}
+
+.ai-score-line {
+  font-weight: 700;
+  color: #6ee7b7;
+  margin-bottom: 4px;
+}
+
 .log-time {
   color: var(--text-muted);
   margin-right: 6px;

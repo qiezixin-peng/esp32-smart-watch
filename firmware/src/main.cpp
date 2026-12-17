@@ -42,6 +42,10 @@
 #include "netcfg/netcfg.h"
 #include "fall/fall.h"
 #include "offline/offline_queue.h"
+#include "ir/ir_remote.h"
+#include "audio/audio.h"
+#include "voice/voice_assistant.h"
+#include "ble_sync/ble_sync.h"
 
 // ===== 网络配置（需与路由器/云平台一致）=====
 // WIFI_SSID/WIFI_PASS：家里 WiFi 账号密码
@@ -341,8 +345,9 @@ void setup() {
     // ---- BLE ----
     tft.setTextColor(TFT_WHITE, TFT_BLACK);
     tft.drawString("BLE扫描中..", 30, 105);
-    BLEDevice::init("");
-    // 初始化 BLE 主机（手表作为主机去连接 C3 传感器手环）
+    BLEDevice::init("TWatch-V3");
+    bleSync_init();
+    // 同时初始化 BLE 主机（连 C3 手环）与外设 GATT 服务端（供微信小程序户外蓝牙直连）
     // 扫描参数：每 1.349 秒扫 0.449 秒、主动扫描，共扫 5 秒
     // 回调发现"C3-Sensor"后自动停止扫描并置 doConnect，稍后在 loop 里真正连接
     BLEScan* sc = BLEDevice::getScan();
@@ -367,6 +372,9 @@ void setup() {
     wallpaperInit();
     offline_init();
     // 表盘背景模块：挂载 LittleFS（存背景图文件）+ 注册 JPEG 解码回调
+    ir_init();
+    audio_init();
+    voice_init();
     weather_init();
     // 天气模块：读取 NVS 缓存的上次城市/天气，避免每次开机都重新定位
     clock_init();
@@ -514,6 +522,7 @@ static void dismissHealthAlertCard() {
 
 // ===== 统一非阻塞网络与协同服务（息屏 / 表盘常亮 / 应用页 / 卡片期间全状态机复用）=====
 static void serviceNetworkAndCloud(unsigned long now) {
+    bleSync_loop(now);
     bool urgent = healthAlarm || (fall_getAlarmCode() > 0);
     power_serviceEcoLoop(now, urgent, netcfg_isPortalActive());
     netcfg_wifiLoop(now, wifiOk);
@@ -647,6 +656,9 @@ void loop() {
             fallLastSecShown = (fst == FALL_STATE_COUNTDOWN) ? fall_getCountdownSec(now) : 0;
             drawFallAlertCard(fst, fallLastSecShown);
             buzz(fst == FALL_STATE_SOS ? 400 : 150);
+            if (fst == FALL_STATE_SOS) {
+                audio_playSosSiren();
+            }
             power_serviceEcoLoop(now, true, netcfg_isPortalActive());
             publishSensorData();
             delay(20);

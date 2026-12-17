@@ -23,21 +23,25 @@
 #include "../rtc/rtc.h"
 #include "../netcfg/netcfg.h"
 #include "../offline/offline_queue.h"
+#include "../ir/ir_remote.h"
+#include "../audio/audio.h"
+#include "../voice/voice_assistant.h"
 #include <WiFi.h>
 
 extern int mqttLastRc;
 
 // ===== 主页磁贴布局常量 =====
-// 主页 6 个磁贴排成 3 行 2 列：每格 106×52，间距 10，圆角 8
-// 磁贴布局常量
-#define TILE_W      106
-#define TILE_H      52
-#define TILE_GAP    10
-#define TILE_R      8
+// 主页 8 个磁贴排成 4 行 2 列：每格 108×38，横向间距 8，纵向间距 6，圆角 7
+#define TILE_W       108
+#define TILE_H       38
+#define TILE_GAP     8
+#define TILE_ROW_GAP 6
+#define TILE_R       7
 #define TILE_START_X 8
-#define ROW1_Y      24
-#define ROW2_Y      86
-#define ROW3_Y      148
+#define ROW1_Y       22
+#define ROW2_Y       66
+#define ROW3_Y       110
+#define ROW4_Y       154
 
 // ===== 触摸坐标数据（用于手势检测）=====
 static uint16_t touchStartX = 0;
@@ -95,36 +99,85 @@ bool handleTouch(uint16_t x, uint16_t y) {
         return true;
     }
 
+    // 红外遥控页：6 枚家电快捷按键
+    if (currentPage == PAGE_IR) {
+        static const char* irKeys[6] = {
+            "ac_on", "ac_off", "ac_temp_up", "ac_temp_down", "tv_power", "fan_toggle"
+        };
+        const int bw = 104, bh = 44, gx = 10, gy = 8, x0 = 11, y0 = 68;
+        for (int i = 0; i < 6; i++) {
+            int bx = x0 + (i % 2) * (bw + gx);
+            int by = y0 + (i / 2) * (bh + gy);
+            if (x >= bx && x < bx + bw && y >= by && y < by + bh) {
+                ir_sendCommand(irKeys[i]);
+                audio_playTone(1568, 35, 30);
+                buzz(25);
+                drawMainScreen();
+                return true;
+            }
+        }
+        return true;
+    }
+
+    // AI 语音助手页：主录音提问按钮 + 3 枚快捷语音指令
+    if (currentPage == PAGE_VOICE) {
+        if (x >= 16 && x <= 224 && y >= 148 && y <= 184) {
+            tft.fillRoundRect(16, 148, 208, 36, 8, 0x5000);
+            tft.drawRoundRect(16, 148, 208, 36, 8, TFT_RED);
+            tft.setTextColor(TFT_WHITE, 0x5000);
+            const char* recTip = "请对着手表说话 (2.5s)...";
+            tft.drawString(recTip, 16 + (208 - tft.textWidth(recTip)) / 2, 157);
+            voice_recordAndAsk();
+            buzz(25);
+            drawMainScreen();
+            return true;
+        }
+        if (y >= 192 && y <= 232) {
+            if (x >= 8 && x < 82) {
+                voice_sendQuickPrompt("我现在心率和步数正常吗");
+            } else if (x >= 84 && x < 158) {
+                voice_sendQuickPrompt("帮我定一个明天早上07:30闹钟");
+            } else if (x >= 160 && x <= 232) {
+                voice_sendQuickPrompt("帮我打开客厅空调");
+            }
+            buzz(25);
+            drawMainScreen();
+            return true;
+        }
+        return true;
+    }
+
     // 非主页页面：这里不处理，返回 false（由上层忽略）
     // 主页面：点击磁贴跳转
     if (currentPage != PAGE_HOME) return false;
-    struct { int x, y, w, h; } t[6] = {
+    struct { int x, y, w, h; } t[8] = {
         {TILE_START_X,                       ROW1_Y, TILE_W, TILE_H},
-        {TILE_START_X + TILE_W + TILE_GAP,  ROW1_Y, TILE_W, TILE_H},
+        {TILE_START_X + TILE_W + TILE_GAP,   ROW1_Y, TILE_W, TILE_H},
         {TILE_START_X,                       ROW2_Y, TILE_W, TILE_H},
-        {TILE_START_X + TILE_W + TILE_GAP,  ROW2_Y, TILE_W, TILE_H},
+        {TILE_START_X + TILE_W + TILE_GAP,   ROW2_Y, TILE_W, TILE_H},
         {TILE_START_X,                       ROW3_Y, TILE_W, TILE_H},
-        {TILE_START_X + TILE_W + TILE_GAP,  ROW3_Y, TILE_W, TILE_H},
+        {TILE_START_X + TILE_W + TILE_GAP,   ROW3_Y, TILE_W, TILE_H},
+        {TILE_START_X,                       ROW4_Y, TILE_W, TILE_H},
+        {TILE_START_X + TILE_W + TILE_GAP,   ROW4_Y, TILE_W, TILE_H},
     };
-    // 6 个磁贴矩形：3 行 2 列（第1列 x=8，第2列 x=124）
-    for (int i = 0; i < 6; i++) {
+    // 8 个磁贴矩形：4 行 2 列（第1列 x=8，第2列 x=124）
+    for (int i = 0; i < 8; i++) {
         if (x >= t[i].x && x < t[i].x + t[i].w && y >= t[i].y && y < t[i].y + t[i].h) {
             switch (i) {
-                case 0: currentPage = PAGE_CLOCK;  drawMainScreen(); return true;  // 时钟板块
-                case 1: currentPage = PAGE_HEALTH; sensorRxCount = 0; drawMainScreen(); return true;
-                // 进健康页时清空 RX 计数，方便用户观察"本次进入后收到几条数据"
+                case 0: currentPage = PAGE_CLOCK;   drawMainScreen(); return true;  // 时钟板块
+                case 1: currentPage = PAGE_HEALTH;  sensorRxCount = 0; drawMainScreen(); return true;
                 case 2: currentPage = PAGE_WFSEL;   drawMainScreen(); return true;  // 表盘板块
                 case 3: currentPage = PAGE_WEATHER; if (weather_needRefresh()) weather_fetch(); drawMainScreen(); return true;
-                // 进天气页：若到刷新间隔先拉一次最新天气，再显示页面
-                case 4: currentPage = PAGE_SPORT;  drawMainScreen(); return true;  // 运动板块
-                case 5: currentPage = PAGE_DEVICE;  drawMainScreen(); return true;
+                case 4: currentPage = PAGE_SPORT;   drawMainScreen(); return true;  // 运动板块
+                case 5: currentPage = PAGE_VOICE;   drawMainScreen(); return true;  // AI语音助手
+                case 6: currentPage = PAGE_IR;      drawMainScreen(); return true;  // 红外遥控
+                case 7: currentPage = PAGE_DEVICE;  drawMainScreen(); return true;  // 设备详情
                 default: return false;
             }
         }
     }
-    // 底部通知栏（x 8~232, y 204~238）：进入通知列表页并标记已读
-    // 主页底部常驻通知栏：点击进入通知列表，同时把所有通知标记为已读
-    if (x >= 8 && x <= 232 && y >= 204 && y <= 238) {
+    // 底部通知栏（x 8~232, y 198~238）：进入通知列表页并标记已读
+    if (x >= 8 && x <= 232 && y >= 198 && y <= 238) {
         currentPage = PAGE_NOTIFY;
         notifyMarkRead();
         drawMainScreen();
@@ -385,36 +438,36 @@ void refreshPageHealth() {
     }
 }
 
-// 作用：绘制主页磁贴（表盘/运动/天气/时钟…）
+// 作用：绘制主页磁贴（8大核心入口 + 底部通知栏）
 void drawPageHome() {
-    // 主页磁贴：6 块（时钟/健康/表盘背景图/天气/运动/设备详情）+ 底部通知栏
-    struct { const char* n; uint16_t c; int x, y; } tiles[6] = {
-        {"时钟", TFT_CYAN,    TILE_START_X,                       ROW1_Y},
-        {"健康", TFT_RED,     TILE_START_X + TILE_W + TILE_GAP,  ROW1_Y},
-        {"表盘/背景图", TFT_GREEN,   TILE_START_X,                       ROW2_Y},
-        {"天气", TFT_ORANGE,  TILE_START_X + TILE_W + TILE_GAP,  ROW2_Y},
-        {"运动", TFT_GREEN,   TILE_START_X,                       ROW3_Y},
-        {"设备详情", TFT_CYAN, TILE_START_X + TILE_W + TILE_GAP,  ROW3_Y},
+    struct { const char* n; uint16_t c; int x, y; } tiles[8] = {
+        {"时钟",      TFT_CYAN,    TILE_START_X,                      ROW1_Y},
+        {"健康",      TFT_RED,     TILE_START_X + TILE_W + TILE_GAP,  ROW1_Y},
+        {"表盘/背景", TFT_GREEN,   TILE_START_X,                      ROW2_Y},
+        {"天气",      TFT_ORANGE,  TILE_START_X + TILE_W + TILE_GAP,  ROW2_Y},
+        {"运动",      TFT_GREEN,   TILE_START_X,                      ROW3_Y},
+        {"AI语音",    TFT_MAGENTA, TILE_START_X + TILE_W + TILE_GAP,  ROW3_Y},
+        {"红外遥控",  TFT_YELLOW,  TILE_START_X,                      ROW4_Y},
+        {"设备详情",  TFT_CYAN,    TILE_START_X + TILE_W + TILE_GAP,  ROW4_Y},
     };
-        // 6 块磁贴定义：名称/描边颜色/位置（3 行 2 列）
-    for (int i = 0; i < 6; i++) {
+    const uint16_t tileBg = 0x2104;
+    for (int i = 0; i < 8; i++) {
         int x = tiles[i].x, y = tiles[i].y, w = TILE_W;
-        tft.fillRoundRect(x, y, w, TILE_H, TILE_R, TFT_DARKGREY);
+        tft.fillRoundRect(x, y, w, TILE_H, TILE_R, tileBg);
         tft.drawRoundRect(x, y, w, TILE_H, TILE_R, tiles[i].c);
         tft.setTextSize(1);
-        tft.setTextColor(TFT_WHITE, TFT_DARKGREY);
+        tft.setTextColor(TFT_WHITE, tileBg);
         int tw = tft.textWidth(tiles[i].n);
-        tft.drawString(tiles[i].n, x + (w - tw) / 2, y + (TILE_H - 22) / 2);
+        tft.drawString(tiles[i].n, x + (w - tw) / 2, y + (TILE_H - 18) / 2);
     }
     // ===== 底部通知栏：入口 + 未读提示 =====
-    // 通知栏：左侧"通知"标签，右侧显示未读红字 + 最新一条来源/发件人，无通知显示"暂无通知"
-    const int nbx = 8, nby = 204, nbw = 224, nbh = 34;
+    const int nbx = 8, nby = 200, nbw = 224, nbh = 36;
     const uint16_t nbBG = 0x18E3;
     tft.fillRoundRect(nbx, nby, nbw, nbh, 8, nbBG);
     tft.drawRoundRect(nbx, nby, nbw, nbh, 8, TFT_CYAN);
     tft.setTextSize(1);
     tft.setTextColor(TFT_CYAN, nbBG);
-    tft.drawString("\u901a\u77e5", nbx + 10, nby + (nbh - 22) / 2);
+    tft.drawString("\u901a\u77e5", nbx + 10, nby + (nbh - 18) / 2);
     int nx = nbx + 10 + tft.textWidth("\u901a\u77e5") + 8;
     int nn = notifyCount();
     if (nn > 0) {
@@ -422,7 +475,7 @@ void drawPageHome() {
             char ub[8];
             snprintf(ub, sizeof(ub), "%d", notifyUnread());
             tft.setTextColor(TFT_RED, nbBG);
-            tft.drawString(ub, nx, nby + (nbh - 22) / 2);
+            tft.drawString(ub, nx, nby + (nbh - 18) / 2);
             nx += tft.textWidth(ub) + 8;
         }
         NotifyItem it;
@@ -430,11 +483,11 @@ void drawPageHome() {
             char sb[40];
             snprintf(sb, sizeof(sb), "%s %s", it.src, it.from);
             tft.setTextColor(TFT_DARKGREY, nbBG);
-            tft.drawString(sb, nx, nby + (nbh - 22) / 2);
+            tft.drawString(sb, nx, nby + (nbh - 18) / 2);
         }
     } else {
         tft.setTextColor(TFT_DARKGREY, nbBG);
-        tft.drawString("\u6682\u65e0\u901a\u77e5", nx, nby + (nbh - 22) / 2);
+        tft.drawString("\u6682\u65e0\u901a\u77e5", nx, nby + (nbh - 18) / 2);
     }
 }
 
@@ -890,6 +943,83 @@ void refreshPullDownTime() {
     tft.drawString(buf, (240 - tw) / 2, 104, 7);
 }
 
+// 作用：绘制端云 AI 语音助手页面（PDM 录音 + 快捷指令）
+void drawPageVoice() {
+    tft.setTextSize(1);
+    tft.setTextColor(TFT_MAGENTA, TFT_BLACK);
+    const char* title = "端云 AI 语音助手";
+    tft.drawString(title, (240 - tft.textWidth(title)) / 2, 22);
+
+    tft.setTextColor(TFT_DARKGREY, TFT_BLACK);
+    tft.drawString(voice_getStatus(), 12, 46);
+
+    // 对话气泡卡
+    const uint16_t cardBg = 0x10A2;
+    tft.fillRoundRect(10, 66, 220, 74, 8, cardBg);
+    tft.drawRoundRect(10, 66, 220, 74, 8, TFT_CYAN);
+
+    tft.setTextColor(TFT_CYAN, cardBg);
+    tft.drawString("问:", 16, 72);
+    tft.setTextColor(TFT_WHITE, cardBg);
+    tft.drawString(voice_getTranscript(), 42, 72);
+
+    tft.setTextColor(TFT_GREEN, cardBg);
+    tft.drawString("答:", 16, 98);
+    tft.setTextColor(0xDEFB, cardBg);
+    tft.drawString(voice_getReply(), 42, 98);
+
+    // 主录音提问按钮
+    tft.fillRoundRect(16, 148, 208, 36, 8, 0x026B);
+    tft.drawRoundRect(16, 148, 208, 36, 8, TFT_MAGENTA);
+    tft.setTextColor(TFT_WHITE, 0x026B);
+    const char* recLabel = "点击按麦说话 (2.5秒)";
+    tft.drawString(recLabel, 16 + (208 - tft.textWidth(recLabel)) / 2, 157);
+
+    // 底部 3 个一键快捷语音技能
+    struct { const char* lbl; int x; uint16_t col; } quick[3] = {
+        {"问健康", 8,   TFT_GREEN},
+        {"定闹钟", 84,  TFT_CYAN},
+        {"开空调", 160, TFT_YELLOW}
+    };
+    for (int i = 0; i < 3; i++) {
+        tft.fillRoundRect(quick[i].x, 194, 72, 34, 6, 0x18E3);
+        tft.drawRoundRect(quick[i].x, 194, 72, 34, 6, quick[i].col);
+        tft.setTextColor(TFT_WHITE, 0x18E3);
+        tft.drawString(quick[i].lbl, quick[i].x + (72 - tft.textWidth(quick[i].lbl)) / 2, 202);
+    }
+}
+
+// 作用：绘制顶部红外家电遥控页面
+void drawPageIr() {
+    char buf[48];
+    tft.setTextSize(1);
+    tft.setTextColor(TFT_YELLOW, TFT_BLACK);
+    const char* title = "红外万能遥控";
+    tft.drawString(title, (240 - tft.textWidth(title)) / 2, 22);
+
+    snprintf(buf, sizeof(buf), "最近: %s (%lu次)", ir_lastTarget(), (unsigned long)ir_txCount());
+    tft.setTextColor(TFT_DARKGREY, TFT_BLACK);
+    tft.drawString(buf, (240 - tft.textWidth(buf)) / 2, 44);
+
+    struct { const char* lbl; uint16_t col; } btns[6] = {
+        {"空调开启", TFT_GREEN},
+        {"空调关闭", TFT_RED},
+        {"温度 +",   TFT_ORANGE},
+        {"温度 -",   TFT_CYAN},
+        {"电视电源", TFT_MAGENTA},
+        {"风扇开关", TFT_YELLOW}
+    };
+    const int bw = 104, bh = 44, gx = 10, gy = 8, x0 = 11, y0 = 68;
+    for (int i = 0; i < 6; i++) {
+        int bx = x0 + (i % 2) * (bw + gx);
+        int by = y0 + (i / 2) * (bh + gy);
+        tft.fillRoundRect(bx, by, bw, bh, 8, 0x18E3);
+        tft.drawRoundRect(bx, by, bw, bh, 8, btns[i].col);
+        tft.setTextColor(TFT_WHITE, 0x18E3);
+        tft.drawString(btns[i].lbl, bx + (bw - tft.textWidth(btns[i].lbl)) / 2, by + (bh - 18) / 2);
+    }
+}
+
 // 作用：屏幕总调度：按当前页面刷新对应界面
 void drawMainScreen() {
     // 全屏重绘入口：清屏 + 画状态栏 + 按当前页面分发绘制
@@ -908,6 +1038,8 @@ void drawMainScreen() {
         case PAGE_CLOCK:    drawPageClock();    break;
         case PAGE_SPORT:    drawPageSport();    break;
         case PAGE_NOTIFY:   drawPageNotify();   break;
+        case PAGE_VOICE:    drawPageVoice();    break;
+        case PAGE_IR:       drawPageIr();       break;
         case PAGE_WFSEL:  drawPageWFSel(); break;
     }
 }

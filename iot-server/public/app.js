@@ -55,6 +55,11 @@
     alarmAddForm: document.getElementById('alarmAddForm'),
     inputAlarmTime: document.getElementById('inputAlarmTime'),
     inputAlarmLabel: document.getElementById('inputAlarmLabel'),
+    voiceAskForm: document.getElementById('voiceAskForm'),
+    inputVoiceText: document.getElementById('inputVoiceText'),
+    voiceReplyBox: document.getElementById('voiceReplyBox'),
+    btnAiReport: document.getElementById('btnAiReport'),
+    aiReportBox: document.getElementById('aiReportBox'),
     eventLogList: document.getElementById('eventLogList'),
     toast: document.getElementById('toast')
   };
@@ -574,6 +579,41 @@
     const next = [...state.alarms, { id: nextId, time, label, enabled: true }];
     await saveAlarms(next);
     els.inputAlarmLabel.value = '';
+  });
+
+  async function runVoicePrompt(text) {
+    try {
+      const res = await apiPost('/api/voice/ask', { text });
+      els.voiceReplyBox.textContent = `AI 回复：${res.reply}`;
+      showToast('AI 语音指令已协同下发');
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  els.voiceAskForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const txt = els.inputVoiceText.value.trim();
+    if (!txt) return;
+    await runVoicePrompt(txt);
+    els.inputVoiceText.value = '';
+  });
+
+  document.querySelectorAll('.voice-chip[data-prompt]').forEach((btn) => {
+    btn.addEventListener('click', () => runVoicePrompt(btn.dataset.prompt));
+  });
+
+  els.btnAiReport?.addEventListener('click', async () => {
+    try {
+      const report = await fetch('/api/ai/health-report').then((r) => r.json());
+      els.aiReportBox.classList.remove('hidden');
+      const tips = (report.suggestions || []).map((s) => `• ${s}`).join('\n');
+      els.aiReportBox.innerHTML = `<div class="ai-score-line">7日健康评分：${report.score} 分（${report.levelLabel}）</div>` +
+        `<div>${report.summary}</div>` +
+        `<div style="margin-top:4px;white-space:pre-line;color:#94a3b8;">${tips}</div>`;
+    } catch (err) {
+      showToast(`生成健康评估失败: ${err.message}`);
+    }
   });
 
   window.addEventListener('resize', () => {

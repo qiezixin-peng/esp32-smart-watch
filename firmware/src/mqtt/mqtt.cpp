@@ -8,6 +8,8 @@
 #include "../ui/ui.h"
 #include "../fall/fall.h"
 #include "../offline/offline_queue.h"
+#include "../ir/ir_remote.h"
+#include "../audio/audio.h"
 #include <ArduinoJson.h>
 #include <math.h>
 #include <time.h>
@@ -103,7 +105,8 @@ void mqttCallback(char* topic, byte* payload, unsigned int len) {
             }
             if (strcmp(cmd, "beep") == 0) {
                 pendingBuzz = true;
-                Serial.println("[MQTT] CMD beep");
+                audio_playTone(1760, 110, 50);
+                Serial.println("[MQTT] CMD beep (vibrate + audio tone)");
             } else if (strcmp(cmd, "config") == 0) {
                 int hrHigh = doc["hr_high"] | gHrHighThresh;
                 int hrLow = doc["hr_low"] | gHrLowThresh;
@@ -124,9 +127,13 @@ void mqttCallback(char* topic, byte* payload, unsigned int len) {
                     }
                 }
             } else if (strcmp(cmd, "ir_send") == 0) {
-                const char* target = doc["target"] | "unknown";
-                Serial.printf("[IR] Received remote IR request target=%s (Stage 4 driver hook)\n", target);
+                const char* target = doc["target"] | "ac_on";
+                ir_sendCommand(target);
+                audio_playTone(1568, 40, 30);
                 pendingBuzz = true;
+                if (sysMode == MODE_APPS && currentPage == PAGE_IR) {
+                    drawMainScreen();
+                }
             } else if (strcmp(cmd, "ack_alert") == 0) {
                 fall_cancel();
                 pendingBuzz = true;
